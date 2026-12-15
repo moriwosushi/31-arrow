@@ -6,110 +6,40 @@
   <meta name="color-scheme" content="light dark">
   <title>31→</title>
   <style>
-    :root { --bg: #fafafa; --fg: #111111; --sub: #666666; --ink: #181818; }
+    :root { --bg: #fafafa; --fg: #111111; --sub: #666666; --ink: #1a1a1a; --sand: #f4f3ef; }
     @media (prefers-color-scheme: dark) {
-      :root { --bg: #111111; --fg: #eaeaea; --sub: #888888; --ink: #eaeaea; }
+      :root { --bg: #111111; --fg: #eaeaea; --sub: #888888; --ink: #e6e4dd; --sand: #161618; }
     }
     * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); font-family: "Hiragino Mincho ProN", "Yu Mincho", serif; touch-action: none; }
-    #intro { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 2rem; text-align: center; background: var(--bg); z-index: 10; transition: opacity 0.6s ease; }
+    #intro { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 2rem; text-align: center; background: var(--bg); z-index: 20; transition: opacity 0.6s ease; }
     #intro.hidden { opacity: 0; pointer-events: none; }
     .main-prompt { font-size: 1.25rem; letter-spacing: 0.25em; margin-bottom: 2.5rem; }
     .sub-note { font-size: 0.75rem; color: var(--sub); line-height: 1.9; letter-spacing: 0.1em; }
-    #canvas { display: none; position: fixed; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.8s ease; }
-    #canvas.revealed { display: block; opacity: 1; }
+    canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+    #text-canvas { z-index: 1; }
+    #sand-canvas { z-index: 2; }
     .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
-    /* iPhone Taptic Engine 起動用の隠しスイッチ（視覚・読み上げからは完全に隠す） */
-    #taptic-wrap { position: fixed; top: -100px; left: -100px; opacity: 0.01; pointer-events: none; }
   </style>
 </head>
 <body>
-  <div id="taptic-wrap" aria-hidden="true">
-    <label id="taptic-label"><input type="checkbox" id="taptic-switch" switch></label>
-  </div>
-
-  <main id="intro" role="button" tabindex="0" aria-label="振動と音による作品です。消音モードを解除し、画面に触れてください。">
+  <main id="intro" role="button" tabindex="0" aria-label="画面に触れてなぞってください。">
     <p class="main-prompt">触れてください</p>
-    <p class="sub-note">振動と音による作品です<br>消音モードを解除するとより伝わります</p>
+    <p class="sub-note">音が出ます（消音モード解除推奨）</p>
   </main>
-  <canvas id="canvas" aria-hidden="true"></canvas>
+
+  <canvas id="text-canvas" aria-hidden="true"></canvas>
+  <canvas id="sand-canvas" aria-hidden="true"></canvas>
   <div id="sr-status" class="sr-only" aria-live="assertive"></div>
 
   <script>
     (() => {
-      let state = 'idle', count31 = 0, lastTick = 0, lastPt = null, audioCtx = null;
-      let hiddenNodes = new Array(), userStrokes = new Array(), curStroke = null, artifactPts = new Array();
+      let state = 'idle', progress31 = 0, lastPt = null, audioCtx = null, noiseBuf = null, lastSound = 0;
       const LIMIT = 31;
-      const intro = document.getElementById('intro'), canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d'), sr = document.getElementById('sr-status');
-      const tapticLabel = document.getElementById('taptic-label');
+      const intro = document.getElementById('intro'), sr = document.getElementById('sr-status');
+      const tCanvas = document.getElementById('text-canvas'), tCtx = tCanvas.getContext('2d');
+      const sCanvas = document.getElementById('sand-canvas'), sCtx = sCanvas.getContext('2d');
 
-      function initAudio() {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        if (!audioCtx && AC) audioCtx = new AC();
-        if (!audioCtx) return;
-        if (audioCtx.state === 'suspended') audioCtx.resume();
-        try {
-          const b = audioCtx.createBuffer(1, 1, 22050), s = audioCtx.createBufferSource();
-          s.buffer = b; s.connect(audioCtx.destination); s.start(0);
-        } catch (e) {}
-      }
-
-      // iPhone Taptic Engine + Android Vibration + 確実に聞こえる低い打撃音
-      function triggerHapticAndSound() {
-        // 1. iOS Safari スイッチ切り替えによる物理振動（Taptic Engine）
-        try { if (tapticLabel) tapticLabel.click(); } catch (e) {}
-        // 2. Android 物理バイブレーション
-        if (navigator.vibrate) navigator.vibrate(22);
-        // 3. フィルターなしのクリアな木鼓・脈動音（確実に聞こえる帯域）
-        if (!audioCtx) return;
-        try {
-          if (audioCtx.state === 'suspended') audioCtx.resume();
-          const t = audioCtx.currentTime, o = audioCtx.createOscillator(), g = audioCtx.createGain();
-          o.type = 'sine';
-          o.frequency.setValueAtTime(240, t);
-          o.frequency.exponentialRampToValueAtTime(110, t + 0.06);
-          g.gain.setValueAtTime(0.001, t);
-          g.gain.linearRampToValueAtTime(0.6, t + 0.006);
-          g.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
-          o.connect(g); g.connect(audioCtx.destination);
-          o.start(t); o.stop(t + 0.07);
-        } catch (e) {}
-      }
-
-      // 完成の合図（物理振動3連＋静かな3連の余韻）
-      function triggerFinishSignal() {
-        try {
-          if (tapticLabel) tapticLabel.click();
-          setTimeout(() => { if (tapticLabel) tapticLabel.click(); }, 180);
-          setTimeout(() => { if (tapticLabel) tapticLabel.click(); }, 360);
-        } catch (e) {}
-        if (navigator.vibrate) navigator.vibrate(new Array(100, 80, 100, 80, 320));
-        if (!audioCtx) return;
-        try {
-          if (audioCtx.state === 'suspended') audioCtx.resume();
-          const t = audioCtx.currentTime;
-          new Array({ off: 0.0, dur: 0.3, freq: 329.63 }, { off: 0.18, dur: 0.3, freq: 392.00 }, { off: 0.36, dur: 0.8, freq: 493.88 }).forEach((n) => {
-            const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-            o.type = 'sine'; o.frequency.setValueAtTime(n.freq, t + n.off);
-            g.gain.setValueAtTime(0.001, t + n.off); g.gain.linearRampToValueAtTime(0.35, t + n.off + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t + n.off + n.dur);
-            o.connect(g); g.connect(audioCtx.destination); o.start(t + n.off); o.stop(t + n.off + n.dur + 0.05);
-          });
-        } catch (e) {}
-      }
-
-      // 完成後の鑑賞（定着した軌跡に触れると物理振動＋澄んだ音）
-      function triggerInspectSignal(isStrong) {
-        try { if (tapticLabel) tapticLabel.click(); } catch (e) {}
-        if (navigator.vibrate) navigator.vibrate(isStrong ? 20 : 10);
-        if (!audioCtx) return;
-        try {
-          if (audioCtx.state === 'suspended') audioCtx.resume();
-          const t = audioCtx.currentTime, o = audioCtx.createOscillator(), g = audioCtx.createGain();
-          o.type = 'sine'; o.frequency.setValueAtTime(isStrong ? 523.25 : 659.25, t);
-          g.gain.setValueAtTime(0.001, t); g.gain.linearRampToValueAtTime(isStrong ? 0.25 : 0.12, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
-          o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + 0.13);
-        } catch (e) {}
-      }
       let seed = Date.now() ^ (Math.random() * 0x100000000);
       function rand() {
         let t = seed += 0x6D2B79F5;
@@ -118,145 +48,249 @@
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
       }
 
-      function buildHiddenForm() {
-        hiddenNodes = new Array();
-        const w = window.innerWidth, h = window.innerHeight, counts = new Array(5, 7, 5, 7, 7);
-        const mx = w * 0.15, my = h * 0.13, colStep = (w - mx * 2) / 4, rowStep = (h - my * 2) / 7;
+      function initAudio() {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!audioCtx && AC) audioCtx = new AC();
+        if (!audioCtx) return;
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        if (!noiseBuf) {
+          const len = audioCtx.sampleRate * 0.4;
+          noiseBuf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+          const d = noiseBuf.getChannelData(0);
+          let i = 0; while (i < len) { d[i] = Math.random() * 2 - 1; i++; }
+        }
+        try {
+          const b = audioCtx.createBuffer(1, 1, 22050), s = audioCtx.createBufferSource();
+          s.buffer = b; s.connect(audioCtx.destination); s.start(0);
+        } catch (e) {}
+      }
+
+      // 砂を払う微かな音
+      function playSandSound() {
+        const now = performance.now();
+        if (now - lastSound < 70 || !audioCtx || !noiseBuf) return;
+        lastSound = now;
+        try {
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          const t = audioCtx.currentTime, src = audioCtx.createBufferSource();
+          src.buffer = noiseBuf;
+          const filter = audioCtx.createBiquadFilter();
+          filter.type = 'highpass';
+          filter.frequency.setValueAtTime(1800, t);
+          const g = audioCtx.createGain();
+          g.gain.setValueAtTime(0.001, t);
+          g.gain.linearRampToValueAtTime(0.16, t + 0.015);
+          g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+          src.connect(filter); filter.connect(g); g.connect(audioCtx.destination);
+          src.start(t, Math.random() * 0.2, 0.07);
+        } catch (e) {}
+      }
+
+      // 31到達の合図（静かな3音）
+      function playLockChime() {
+        if (!audioCtx) return;
+        try {
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          const t = audioCtx.currentTime;
+          new Array({ off: 0.0, dur: 0.3, freq: 329.63 }, { off: 0.18, dur: 0.3, freq: 392.00 }, { off: 0.36, dur: 0.85, freq: 493.88 }).forEach((n) => {
+            const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+            o.type = 'sine'; o.frequency.setValueAtTime(n.freq, t + n.off);
+            g.gain.setValueAtTime(0.001, t + n.off); g.gain.linearRampToValueAtTime(0.28, t + n.off + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t + n.off + n.dur);
+            o.connect(g); g.connect(audioCtx.destination); o.start(t + n.off); o.stop(t + n.off + n.dur + 0.05);
+          });
+        } catch (e) {}
+      }
+      // 日本語の漢字・平仮名らしい構造を持つ「読めない1文字」を描く
+      function drawPseudoGlyph(ctx, cx, cy, sz) {
+        const isKanjiLike = rand() > 0.42; // 漢字風の骨格か、平仮名風の曲線か
+        const half = sz * 0.46;
+        ctx.save();
+        ctx.translate(cx, cy);
+
+        if (isKanjiLike) {
+          // 漢字風：偏（左）と旁（右）、または上下の部首構造＋縦横の骨格とハライ
+          const splitX = rand() > 0.35 ? -half * 0.22 : 0;
+          // 骨格となる直線（横画・縦画）
+          const lines = 3 + Math.floor(rand() * 4);
+          let i = 0;
+          while (i < lines) {
+            ctx.beginPath();
+            ctx.lineWidth = 1.6 + rand() * 0.9;
+            if (rand() > 0.45) {
+              // 横画（わずかに右上がり）
+              const y = (rand() - 0.5) * sz * 0.82;
+              const xStart = (splitX < 0 && rand() > 0.5) ? -half : splitX - half * 0.3;
+              const xEnd = xStart + half * (0.6 + rand() * 0.9);
+              ctx.moveTo(xStart, y);
+              ctx.lineTo(Math.min(half, xEnd), y - 1.5);
+            } else {
+              // 縦画
+              const x = (splitX < 0 && rand() > 0.5) ? -half * 0.55 : splitX + (rand() * half * 0.85);
+              const yStart = -half * (0.3 + rand() * 0.65);
+              const yEnd = yStart + half * (0.7 + rand() * 0.9);
+              ctx.moveTo(x, yStart);
+              ctx.lineTo(x, Math.min(half, yEnd));
+              // 時々ハネをつける
+              if (rand() > 0.65) ctx.lineTo(x - 4, Math.min(half, yEnd) - 3.5);
+            }
+            ctx.stroke();
+            i++;
+          }
+          // 左払い・右払いのアクセント
+          if (rand() > 0.35) {
+            ctx.beginPath();
+            ctx.lineWidth = 1.8;
+            const sx = (rand() - 0.3) * half * 0.6, sy = (rand() - 0.5) * half * 0.5;
+            ctx.moveTo(sx, sy);
+            ctx.quadraticCurveTo(sx - half * 0.3, sy + half * 0.5, sx - half * 0.75, sy + half * 0.85);
+            ctx.stroke();
+          }
+        } else {
+          // 平仮名風：一筆書きの連綿とした曲線と結び
+          ctx.beginPath();
+          ctx.lineWidth = 1.7;
+          let px = (rand() - 0.5) * half * 0.8, py = -half * 0.65;
+          ctx.moveTo(px, py);
+          const curves = 2 + Math.floor(rand() * 2);
+          let c = 0;
+          while (c < curves) {
+            const nx = (rand() - 0.5) * sz * 0.85;
+            const ny = py + (sz * 0.75) / curves + (rand() - 0.3) * 6;
+            const cpx = (rand() - 0.5) * sz * 1.1;
+            const cpy = (py + ny) * 0.5 + (rand() - 0.5) * 10;
+            ctx.quadraticCurveTo(cpx, cpy, nx, Math.min(half, ny));
+            px = nx; py = ny;
+            c++;
+          }
+          ctx.stroke();
+          // 濁点や点（、）のような打点
+          if (rand() > 0.55) {
+            ctx.beginPath();
+            ctx.arc(half * 0.55, -half * 0.45, 1.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+
+      // 砂の下に埋もれる「5・7・5・7・7」の短歌構造の文字群を生成
+      function setupCanvases() {
+        const dpr = window.devicePixelRatio || 1;
+        const w = window.innerWidth, h = window.innerHeight;
+        tCanvas.width = w * dpr; tCanvas.height = h * dpr; tCtx.scale(dpr, dpr);
+        sCanvas.width = w * dpr; sCanvas.height = h * dpr; sCtx.scale(dpr, dpr);
+
+        const style = getComputedStyle(document.documentElement);
+        const ink = style.getPropertyValue('--ink').trim() || '#1a1a1a';
+        const sand = style.getPropertyValue('--sand').trim() || '#f4f3ef';
+
+        // 1. 下層（文字の層）を描画
+        tCtx.clearRect(0, 0, w, h);
+        tCtx.strokeStyle = ink;
+        tCtx.fillStyle = ink;
+        tCtx.lineCap = 'round';
+        tCtx.lineJoin = 'round';
+
+        const counts = new Array(5, 7, 5, 7, 7);
+        const mx = w * 0.16, my = h * 0.14;
+        const colStep = (w - mx * 2) / 4, rowStep = (h - my * 2) / 7;
+        const glyphSize = Math.min(colStep * 0.68, rowStep * 0.68);
+
         let c = 0;
         while (c < 5) {
-          const bx = w - mx - c * colStep, charNum = counts.at(c);
+          const bx = w - mx - c * colStep;
+          const charNum = counts.at(c);
           let r = 0;
           while (r < charNum) {
-            const cx0 = bx + (rand() - 0.5) * 14, cy0 = my + r * rowStep + rowStep * 0.5 + (rand() - 0.5) * 14;
-            const sz = Math.min(colStep * 0.45, rowStep * 0.4), strokes = 2 + Math.floor(rand() * 3);
-            let s = 0;
-            while (s < strokes) {
-              const x1 = cx0 + (rand() - 0.5) * sz * 1.4, y1 = cy0 + (rand() - 0.5) * sz * 1.4;
-              const ang = (Math.floor(rand() * 8) * Math.PI) / 4 + (rand() - 0.5) * 0.3, len = sz * (0.5 + rand() * 0.9);
-              const x2 = x1 + Math.cos(ang) * len, y2 = y1 + Math.sin(ang) * len;
-              const cx = (x1 + x2) / 2 + (rand() - 0.5) * sz * 0.6, cy = (y1 + y2) / 2 + (rand() - 0.5) * sz * 0.6;
-              const steps = Math.max(8, Math.floor(len / 3));
-              let i = 0;
-              while (i <= steps) {
-                const t = i / steps;
-                hiddenNodes.push({ x: (1 - t) ** 2 * x1 + 2 * (1 - t) * t * cx + t ** 2 * x2, y: (1 - t) ** 2 * y1 + 2 * (1 - t) * t * cy + t ** 2 * y2, alive: true });
-                i++;
-              }
-              s++;
-            }
+            const cy = my + r * rowStep + rowStep * 0.5;
+            drawPseudoGlyph(tCtx, bx, cy, glyphSize);
             r++;
           }
           c++;
         }
+
+        // 2. 上層（砂の膜）を描画して文字を完全に覆い隠す
+        sCtx.globalCompositeOperation = 'source-over';
+        sCtx.fillStyle = sand;
+        sCtx.fillRect(0, 0, w, h);
+
+        // 砂の粒子感をわずかに乗せる
+        sCtx.fillStyle = ink;
+        sCtx.globalAlpha = 0.035;
+        let p = 0;
+        while (p < 1800) {
+          sCtx.fillRect(rand() * w, rand() * h, 1.2, 1.2);
+          p++;
+        }
+        sCtx.globalAlpha = 1.0;
+
+        // 以降、指でなぞった場所の砂を削り取る（消しゴムモード）設定にする
+        sCtx.globalCompositeOperation = 'destination-out';
+      }
+
+      function eraseSand(x0, y0, x1, y1) {
+        sCtx.lineCap = 'round';
+        sCtx.lineJoin = 'round';
+        sCtx.lineWidth = 26; // 指で砂を払う幅
+        sCtx.beginPath();
+        sCtx.moveTo(x0, y0);
+        sCtx.lineTo(x1, y1);
+        sCtx.stroke();
       }
 
       function onStart(x, y) {
         if (state !== 'idle') return;
         state = 'active';
         initAudio();
-        buildHiddenForm();
+        setupCanvases();
         intro.classList.add('hidden');
-        beginStroke(x, y);
-      }
-
-      function beginStroke(x, y) {
         lastPt = { x, y };
-        curStroke = new Array();
-        userStrokes.push(curStroke);
-        onMove(x, y);
+        eraseSand(x, y, x + 0.1, y + 0.1);
       }
 
       function onMove(x, y) {
-        if (state === 'finished') { inspectArtifact(x, y); return; }
         if (state !== 'active') return;
-        const moved = lastPt ? Math.hypot(x - lastPt.x, y - lastPt.y) : 10;
+        if (!lastPt) { lastPt = { x, y }; return; }
+
+        const dist = Math.hypot(x - lastPt.x, y - lastPt.y);
+        if (dist < 1) return;
+
+        eraseSand(lastPt.x, lastPt.y, x, y);
+        playSandSound();
         lastPt = { x, y };
 
-        let hit = false, i = 0;
-        while (i < hiddenNodes.length) {
-          const n = hiddenNodes.at(i);
-          if (n.alive && (n.x - x) ** 2 + (n.y - y) ** 2 <= 676) { n.alive = false; hit = true; }
-          i++;
+        // 画面の短辺の約1/3を「1」としてカウントし、31に達したら強制終了（約10画面分の軌跡で終了）
+        const unit = Math.min(window.innerWidth, window.innerHeight) * 0.32;
+        progress31 += dist / unit;
+
+        if (progress31 >= LIMIT) {
+          state = 'finished';
+          playLockChime();
+          sr.textContent = '31。終了しました。';
         }
-        if (curStroke) curStroke.push({ x, y, friction: hit });
-
-        const now = performance.now();
-        if (hit && moved > 1.5 && now - lastTick >= 180) {
-          lastTick = now;
-          count31++;
-          triggerHapticAndSound();
-          if (count31 >= LIMIT) onFinish();
-        }
-      }
-
-      function inspectArtifact(x, y) {
-        const now = performance.now();
-        if (now - lastTick < 95) return;
-        let touched = false, strong = false, i = 0;
-        while (i < artifactPts.length) {
-          const p = artifactPts.at(i);
-          if ((p.x - x) ** 2 + (p.y - y) ** 2 <= 484) { touched = true; if (p.friction) strong = true; }
-          i++;
-        }
-        if (touched) { lastTick = now; triggerInspectSignal(strong); }
-      }
-
-      function onFinish() {
-        if (state === 'finished') return;
-        state = 'finished';
-        triggerFinishSignal();
-        sr.textContent = '31。完成しました。画面をなぞると、生み出された形に触れることができます。';
-
-        const dpr = window.devicePixelRatio || 1, w = window.innerWidth, h = window.innerHeight;
-        canvas.width = w * dpr; canvas.height = h * dpr; ctx.scale(dpr, dpr);
-        ctx.clearRect(0, 0, w, h);
-        const ink = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim() || '#181818';
-        ctx.strokeStyle = ink; ctx.fillStyle = ink; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-
-        artifactPts = new Array();
-        let s = 0;
-        while (s < userStrokes.length) {
-          const pts = userStrokes.at(s);
-          if (pts.length === 1) {
-            const p = pts.at(0); artifactPts.push(p);
-            ctx.beginPath(); ctx.arc(p.x, p.y, p.friction ? 3.2 : 1.5, 0, Math.PI * 2); ctx.fill();
-          } else if (pts.length > 1) {
-            let i = 1;
-            while (i < pts.length) {
-              const p0 = pts.at(i - 1), p1 = pts.at(i); artifactPts.push(p1);
-              ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y);
-              ctx.lineWidth = (p1.friction || p0.friction) ? 3.2 : 1.2;
-              ctx.globalAlpha = (p1.friction || p0.friction) ? 0.95 : 0.45;
-              ctx.stroke();
-              i++;
-            }
-          }
-          s++;
-        }
-        canvas.style.display = 'block';
-        requestAnimationFrame(() => canvas.classList.add('revealed'));
       }
 
       window.addEventListener('touchstart', (e) => {
         const t = e.touches.item(0); if (!t) return;
         if (state === 'idle') onStart(t.clientX, t.clientY);
-        else if (state === 'active') beginStroke(t.clientX, t.clientY);
-        else if (state === 'finished') inspectArtifact(t.clientX, t.clientY);
+        else if (state === 'active') lastPt = { x: t.clientX, y: t.clientY };
       }, { passive: false });
 
       window.addEventListener('touchmove', (e) => {
-        e.preventDefault(); const t = e.touches.item(0); if (t) onMove(t.clientX, t.clientY);
+        e.preventDefault();
+        const t = e.touches.item(0);
+        if (t && state === 'active') onMove(t.clientX, t.clientY);
       }, { passive: false });
 
-      window.addEventListener('touchend', () => { lastPt = null; curStroke = null; });
+      window.addEventListener('touchend', () => { lastPt = null; });
       window.addEventListener('mousedown', (e) => {
         if (state === 'idle') onStart(e.clientX, e.clientY);
-        else if (state === 'active') beginStroke(e.clientX, e.clientY);
-        else if (state === 'finished') inspectArtifact(e.clientX, e.clientY);
+        else if (state === 'active') lastPt = { x: e.clientX, y: e.clientY };
       });
-      window.addEventListener('mousemove', (e) => { if (e.buttons > 0) onMove(e.clientX, e.clientY); });
-      window.addEventListener('mouseup', () => { lastPt = null; curStroke = null; });
+      window.addEventListener('mousemove', (e) => { if (e.buttons > 0 && state === 'active') onMove(e.clientX, e.clientY); });
+      window.addEventListener('mouseup', () => { lastPt = null; });
     })();
   </script>
 </body>
 </html>
+
