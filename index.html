@@ -19,84 +19,95 @@
     #canvas { display: none; position: fixed; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.8s ease; }
     #canvas.revealed { display: block; opacity: 1; }
     .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+    /* iPhone Taptic Engine 起動用の隠しスイッチ（視覚・読み上げからは完全に隠す） */
+    #taptic-wrap { position: fixed; top: -100px; left: -100px; opacity: 0.01; pointer-events: none; }
   </style>
 </head>
 <body>
-  <main id="intro" role="button" tabindex="0" aria-label="触覚と音の体験です。消音モードを解除し、画面に触れてください。">
+  <div id="taptic-wrap" aria-hidden="true">
+    <label id="taptic-label"><input type="checkbox" id="taptic-switch" switch></label>
+  </div>
+
+  <main id="intro" role="button" tabindex="0" aria-label="振動と音による作品です。消音モードを解除し、画面に触れてください。">
     <p class="main-prompt">触れてください</p>
-    <p class="sub-note">触覚と音による作品です<br>消音モードを解除するとより伝わります</p>
+    <p class="sub-note">振動と音による作品です<br>消音モードを解除するとより伝わります</p>
   </main>
   <canvas id="canvas" aria-hidden="true"></canvas>
   <div id="sr-status" class="sr-only" aria-live="assertive"></div>
 
   <script>
     (() => {
-      let state = 'idle', count31 = 0, lastTick = 0, lastPt = null, audioCtx = null, noiseBuf = null;
+      let state = 'idle', count31 = 0, lastTick = 0, lastPt = null, audioCtx = null;
       let hiddenNodes = new Array(), userStrokes = new Array(), curStroke = null, artifactPts = new Array();
       const LIMIT = 31;
       const intro = document.getElementById('intro'), canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d'), sr = document.getElementById('sr-status');
+      const tapticLabel = document.getElementById('taptic-label');
 
       function initAudio() {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!audioCtx && AC) audioCtx = new AC();
         if (!audioCtx) return;
         if (audioCtx.state === 'suspended') audioCtx.resume();
-        if (!noiseBuf) {
-          const len = audioCtx.sampleRate * 0.2;
-          noiseBuf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
-          const data = noiseBuf.getChannelData(0);
-          let i = 0; while (i < len) { data[i] = Math.random() * 2 - 1; i++; }
-        }
         try {
           const b = audioCtx.createBuffer(1, 1, 22050), s = audioCtx.createBufferSource();
           s.buffer = b; s.connect(audioCtx.destination); s.start(0);
         } catch (e) {}
       }
 
-      function playFrictionTexture() {
-        if (navigator.vibrate) navigator.vibrate(15);
-        if (!audioCtx || !noiseBuf) return;
+      // iPhone Taptic Engine + Android Vibration + 確実に聞こえる低い打撃音
+      function triggerHapticAndSound() {
+        // 1. iOS Safari スイッチ切り替えによる物理振動（Taptic Engine）
+        try { if (tapticLabel) tapticLabel.click(); } catch (e) {}
+        // 2. Android 物理バイブレーション
+        if (navigator.vibrate) navigator.vibrate(22);
+        // 3. フィルターなしのクリアな木鼓・脈動音（確実に聞こえる帯域）
+        if (!audioCtx) return;
         try {
           if (audioCtx.state === 'suspended') audioCtx.resume();
-          const t = audioCtx.currentTime, src = audioCtx.createBufferSource();
-          src.buffer = noiseBuf;
-          const filter = audioCtx.createBiquadFilter();
-          filter.type = 'bandpass';
-          filter.frequency.setValueAtTime(950 + Math.random() * 350, t);
-          filter.Q.setValueAtTime(1.8, t);
-          const g = audioCtx.createGain();
+          const t = audioCtx.currentTime, o = audioCtx.createOscillator(), g = audioCtx.createGain();
+          o.type = 'sine';
+          o.frequency.setValueAtTime(240, t);
+          o.frequency.exponentialRampToValueAtTime(110, t + 0.06);
           g.gain.setValueAtTime(0.001, t);
-          g.gain.linearRampToValueAtTime(0.55, t + 0.004);
-          g.gain.exponentialRampToValueAtTime(0.001, t + 0.024);
-          src.connect(filter); filter.connect(g); g.connect(audioCtx.destination);
-          src.start(t, Math.random() * 0.1, 0.03);
+          g.gain.linearRampToValueAtTime(0.6, t + 0.006);
+          g.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
+          o.connect(g); g.connect(audioCtx.destination);
+          o.start(t); o.stop(t + 0.07);
         } catch (e) {}
       }
 
-      function playFinishChime() {
-        if (navigator.vibrate) navigator.vibrate(new Array(100, 90, 100, 90, 320));
+      // 完成の合図（物理振動3連＋静かな3連の余韻）
+      function triggerFinishSignal() {
+        try {
+          if (tapticLabel) tapticLabel.click();
+          setTimeout(() => { if (tapticLabel) tapticLabel.click(); }, 180);
+          setTimeout(() => { if (tapticLabel) tapticLabel.click(); }, 360);
+        } catch (e) {}
+        if (navigator.vibrate) navigator.vibrate(new Array(100, 80, 100, 80, 320));
         if (!audioCtx) return;
         try {
           if (audioCtx.state === 'suspended') audioCtx.resume();
           const t = audioCtx.currentTime;
-          new Array({ off: 0.0, dur: 0.35, freq: 329.63 }, { off: 0.18, dur: 0.35, freq: 392.00 }, { off: 0.36, dur: 0.85, freq: 493.88 }).forEach((n) => {
+          new Array({ off: 0.0, dur: 0.3, freq: 329.63 }, { off: 0.18, dur: 0.3, freq: 392.00 }, { off: 0.36, dur: 0.8, freq: 493.88 }).forEach((n) => {
             const o = audioCtx.createOscillator(), g = audioCtx.createGain();
             o.type = 'sine'; o.frequency.setValueAtTime(n.freq, t + n.off);
-            g.gain.setValueAtTime(0.0001, t + n.off); g.gain.linearRampToValueAtTime(0.22, t + n.off + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + n.off + n.dur);
+            g.gain.setValueAtTime(0.001, t + n.off); g.gain.linearRampToValueAtTime(0.35, t + n.off + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t + n.off + n.dur);
             o.connect(g); g.connect(audioCtx.destination); o.start(t + n.off); o.stop(t + n.off + n.dur + 0.05);
           });
         } catch (e) {}
       }
 
-      function playInspectTone(isStrong) {
-        if (navigator.vibrate) navigator.vibrate(isStrong ? 18 : 8);
+      // 完成後の鑑賞（定着した軌跡に触れると物理振動＋澄んだ音）
+      function triggerInspectSignal(isStrong) {
+        try { if (tapticLabel) tapticLabel.click(); } catch (e) {}
+        if (navigator.vibrate) navigator.vibrate(isStrong ? 20 : 10);
         if (!audioCtx) return;
         try {
           if (audioCtx.state === 'suspended') audioCtx.resume();
           const t = audioCtx.currentTime, o = audioCtx.createOscillator(), g = audioCtx.createGain();
           o.type = 'sine'; o.frequency.setValueAtTime(isStrong ? 523.25 : 659.25, t);
-          g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(isStrong ? 0.18 : 0.08, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
-          o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + 0.15);
+          g.gain.setValueAtTime(0.001, t); g.gain.linearRampToValueAtTime(isStrong ? 0.25 : 0.12, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+          o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + 0.13);
         } catch (e) {}
       }
       let seed = Date.now() ^ (Math.random() * 0x100000000);
@@ -173,27 +184,27 @@
         if (hit && moved > 1.5 && now - lastTick >= 180) {
           lastTick = now;
           count31++;
-          playFrictionTexture();
+          triggerHapticAndSound();
           if (count31 >= LIMIT) onFinish();
         }
       }
 
       function inspectArtifact(x, y) {
         const now = performance.now();
-        if (now - lastTick < 90) return;
+        if (now - lastTick < 95) return;
         let touched = false, strong = false, i = 0;
         while (i < artifactPts.length) {
           const p = artifactPts.at(i);
           if ((p.x - x) ** 2 + (p.y - y) ** 2 <= 484) { touched = true; if (p.friction) strong = true; }
           i++;
         }
-        if (touched) { lastTick = now; playInspectTone(strong); }
+        if (touched) { lastTick = now; triggerInspectSignal(strong); }
       }
 
       function onFinish() {
         if (state === 'finished') return;
         state = 'finished';
-        playFinishChime();
+        triggerFinishSignal();
         sr.textContent = '31。完成しました。画面をなぞると、生み出された形に触れることができます。';
 
         const dpr = window.devicePixelRatio || 1, w = window.innerWidth, h = window.innerHeight;
