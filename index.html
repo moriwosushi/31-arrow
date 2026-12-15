@@ -22,68 +22,83 @@
   </style>
 </head>
 <body>
-  <main id="intro" role="button" tabindex="0" aria-label="振動による作品です。消音モードを解除し、画面に触れてください。">
+  <main id="intro" role="button" tabindex="0" aria-label="触覚と音の体験です。消音モードを解除し、画面に触れてください。">
     <p class="main-prompt">触れてください</p>
-    <p class="sub-note">振動による作品です<br>消音モードを解除するとより伝わります</p>
+    <p class="sub-note">触覚と音による作品です<br>消音モードを解除するとより伝わります</p>
   </main>
   <canvas id="canvas" aria-hidden="true"></canvas>
   <div id="sr-status" class="sr-only" aria-live="assertive"></div>
 
   <script>
     (() => {
-      let state = 'idle', startTime = 0, timerId = null, hitCount = 0, distSum = 0;
-      let lastPt = null, lastVib = 0, audioCtx = null, hiddenNodes = new Array(), userStrokes = new Array(), curStroke = null;
+      let state = 'idle', count31 = 0, lastTick = 0, lastPt = null, audioCtx = null, noiseBuf = null;
+      let hiddenNodes = new Array(), userStrokes = new Array(), curStroke = null, artifactPts = new Array();
       const LIMIT = 31;
       const intro = document.getElementById('intro'), canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d'), sr = document.getElementById('sr-status');
 
-      function unlockAudio() {
+      function initAudio() {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!audioCtx && AC) audioCtx = new AC();
         if (!audioCtx) return;
         if (audioCtx.state === 'suspended') audioCtx.resume();
+        if (!noiseBuf) {
+          const len = audioCtx.sampleRate * 0.2;
+          noiseBuf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+          const data = noiseBuf.getChannelData(0);
+          let i = 0; while (i < len) { data[i] = Math.random() * 2 - 1; i++; }
+        }
         try {
           const b = audioCtx.createBuffer(1, 1, 22050), s = audioCtx.createBufferSource();
           s.buffer = b; s.connect(audioCtx.destination); s.start(0);
         } catch (e) {}
       }
 
-      function hapticPulse() {
-        if (navigator.vibrate) navigator.vibrate(20);
-        if (!audioCtx) return;
+      function playFrictionTexture() {
+        if (navigator.vibrate) navigator.vibrate(15);
+        if (!audioCtx || !noiseBuf) return;
         try {
           if (audioCtx.state === 'suspended') audioCtx.resume();
-          const t = audioCtx.currentTime, o = audioCtx.createOscillator(), g = audioCtx.createGain();
-          o.type = 'sine';
-          o.frequency.setValueAtTime(220, t);
-          o.frequency.exponentialRampToValueAtTime(140, t + 0.055);
-          g.gain.setValueAtTime(0.0001, t);
-          g.gain.linearRampToValueAtTime(0.45, t + 0.01);
-          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
-          o.connect(g); g.connect(audioCtx.destination);
-          o.start(t); o.stop(t + 0.065);
+          const t = audioCtx.currentTime, src = audioCtx.createBufferSource();
+          src.buffer = noiseBuf;
+          const filter = audioCtx.createBiquadFilter();
+          filter.type = 'bandpass';
+          filter.frequency.setValueAtTime(950 + Math.random() * 350, t);
+          filter.Q.setValueAtTime(1.8, t);
+          const g = audioCtx.createGain();
+          g.gain.setValueAtTime(0.001, t);
+          g.gain.linearRampToValueAtTime(0.55, t + 0.004);
+          g.gain.exponentialRampToValueAtTime(0.001, t + 0.024);
+          src.connect(filter); filter.connect(g); g.connect(audioCtx.destination);
+          src.start(t, Math.random() * 0.1, 0.03);
         } catch (e) {}
       }
 
-      function finishSignal() {
-        if (navigator.vibrate) navigator.vibrate(new Array(220, 150, 320));
+      function playFinishChime() {
+        if (navigator.vibrate) navigator.vibrate(new Array(100, 90, 100, 90, 320));
         if (!audioCtx) return;
         try {
           if (audioCtx.state === 'suspended') audioCtx.resume();
           const t = audioCtx.currentTime;
-          new Array(0, 0.38).forEach((off, idx) => {
-            const dur = idx === 0 ? 0.2 : 0.32, o = audioCtx.createOscillator(), g = audioCtx.createGain();
-            o.type = 'sine';
-            o.frequency.setValueAtTime(190, t + off);
-            o.frequency.exponentialRampToValueAtTime(120, t + off + dur);
-            g.gain.setValueAtTime(0.0001, t + off);
-            g.gain.linearRampToValueAtTime(0.45, t + off + 0.025);
-            g.gain.exponentialRampToValueAtTime(0.0001, t + off + dur);
-            o.connect(g); g.connect(audioCtx.destination);
-            o.start(t + off); o.stop(t + off + dur + 0.03);
+          new Array({ off: 0.0, dur: 0.35, freq: 329.63 }, { off: 0.18, dur: 0.35, freq: 392.00 }, { off: 0.36, dur: 0.85, freq: 493.88 }).forEach((n) => {
+            const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+            o.type = 'sine'; o.frequency.setValueAtTime(n.freq, t + n.off);
+            g.gain.setValueAtTime(0.0001, t + n.off); g.gain.linearRampToValueAtTime(0.22, t + n.off + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + n.off + n.dur);
+            o.connect(g); g.connect(audioCtx.destination); o.start(t + n.off); o.stop(t + n.off + n.dur + 0.05);
           });
         } catch (e) {}
       }
 
+      function playInspectTone(isStrong) {
+        if (navigator.vibrate) navigator.vibrate(isStrong ? 18 : 8);
+        if (!audioCtx) return;
+        try {
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          const t = audioCtx.currentTime, o = audioCtx.createOscillator(), g = audioCtx.createGain();
+          o.type = 'sine'; o.frequency.setValueAtTime(isStrong ? 523.25 : 659.25, t);
+          g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(isStrong ? 0.18 : 0.08, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+          o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + 0.15);
+        } catch (e) {}
+      }
       let seed = Date.now() ^ (Math.random() * 0x100000000);
       function rand() {
         let t = seed += 0x6D2B79F5;
@@ -95,36 +110,42 @@
       function buildHiddenForm() {
         hiddenNodes = new Array();
         const w = window.innerWidth, h = window.innerHeight, counts = new Array(5, 7, 5, 7, 7);
-        const mx = w * 0.16, my = h * 0.14, colStep = (w - mx * 2) / 4, rowStep = (h - my * 2) / 7;
-        for (let c = 0; c < 5; c++) {
+        const mx = w * 0.15, my = h * 0.13, colStep = (w - mx * 2) / 4, rowStep = (h - my * 2) / 7;
+        let c = 0;
+        while (c < 5) {
           const bx = w - mx - c * colStep, charNum = counts.at(c);
-          for (let r = 0; r < charNum; r++) {
+          let r = 0;
+          while (r < charNum) {
             const cx0 = bx + (rand() - 0.5) * 14, cy0 = my + r * rowStep + rowStep * 0.5 + (rand() - 0.5) * 14;
-            const sz = Math.min(colStep * 0.42, rowStep * 0.38), strokes = 2 + Math.floor(rand() * 3);
-            for (let s = 0; s < strokes; s++) {
+            const sz = Math.min(colStep * 0.45, rowStep * 0.4), strokes = 2 + Math.floor(rand() * 3);
+            let s = 0;
+            while (s < strokes) {
               const x1 = cx0 + (rand() - 0.5) * sz * 1.4, y1 = cy0 + (rand() - 0.5) * sz * 1.4;
               const ang = (Math.floor(rand() * 8) * Math.PI) / 4 + (rand() - 0.5) * 0.3, len = sz * (0.5 + rand() * 0.9);
               const x2 = x1 + Math.cos(ang) * len, y2 = y1 + Math.sin(ang) * len;
               const cx = (x1 + x2) / 2 + (rand() - 0.5) * sz * 0.6, cy = (y1 + y2) / 2 + (rand() - 0.5) * sz * 0.6;
               const steps = Math.max(8, Math.floor(len / 3));
-              for (let i = 0; i <= steps; i++) {
+              let i = 0;
+              while (i <= steps) {
                 const t = i / steps;
                 hiddenNodes.push({ x: (1 - t) ** 2 * x1 + 2 * (1 - t) * t * cx + t ** 2 * x2, y: (1 - t) ** 2 * y1 + 2 * (1 - t) * t * cy + t ** 2 * y2, alive: true });
+                i++;
               }
+              s++;
             }
+            r++;
           }
+          c++;
         }
       }
 
       function onStart(x, y) {
         if (state !== 'idle') return;
         state = 'active';
-        unlockAudio();
+        initAudio();
         buildHiddenForm();
         intro.classList.add('hidden');
-        startTime = performance.now();
         beginStroke(x, y);
-        timerId = setInterval(() => { if (state === 'active' && (performance.now() - startTime) / 1000 >= LIMIT) onFinish(); }, 100);
       }
 
       function beginStroke(x, y) {
@@ -135,66 +156,93 @@
       }
 
       function onMove(x, y) {
+        if (state === 'finished') { inspectArtifact(x, y); return; }
         if (state !== 'active') return;
-        if (lastPt) distSum += Math.hypot(x - lastPt.x, y - lastPt.y) / (Math.min(window.innerWidth, window.innerHeight) * 0.45);
+        const moved = lastPt ? Math.hypot(x - lastPt.x, y - lastPt.y) : 10;
         lastPt = { x, y };
-        let hit = false;
-        for (let i = 0; i < hiddenNodes.length; i++) {
+
+        let hit = false, i = 0;
+        while (i < hiddenNodes.length) {
           const n = hiddenNodes.at(i);
-          if (n.alive && (n.x - x) ** 2 + (n.y - y) ** 2 <= 625) { n.alive = false; hit = true; }
+          if (n.alive && (n.x - x) ** 2 + (n.y - y) ** 2 <= 676) { n.alive = false; hit = true; }
+          i++;
         }
         if (curStroke) curStroke.push({ x, y, friction: hit });
+
         const now = performance.now();
-        if (hit && now - lastVib >= 85) { lastVib = now; hitCount++; hapticPulse(); }
-        if (hitCount >= LIMIT || distSum >= LIMIT) onFinish();
+        if (hit && moved > 1.5 && now - lastTick >= 180) {
+          lastTick = now;
+          count31++;
+          playFrictionTexture();
+          if (count31 >= LIMIT) onFinish();
+        }
+      }
+
+      function inspectArtifact(x, y) {
+        const now = performance.now();
+        if (now - lastTick < 90) return;
+        let touched = false, strong = false, i = 0;
+        while (i < artifactPts.length) {
+          const p = artifactPts.at(i);
+          if ((p.x - x) ** 2 + (p.y - y) ** 2 <= 484) { touched = true; if (p.friction) strong = true; }
+          i++;
+        }
+        if (touched) { lastTick = now; playInspectTone(strong); }
       }
 
       function onFinish() {
         if (state === 'finished') return;
         state = 'finished';
-        clearInterval(timerId);
-        finishSignal();
-        sr.textContent = '終了しました。';
+        playFinishChime();
+        sr.textContent = '31。完成しました。画面をなぞると、生み出された形に触れることができます。';
+
         const dpr = window.devicePixelRatio || 1, w = window.innerWidth, h = window.innerHeight;
         canvas.width = w * dpr; canvas.height = h * dpr; ctx.scale(dpr, dpr);
         ctx.clearRect(0, 0, w, h);
         const ink = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim() || '#181818';
         ctx.strokeStyle = ink; ctx.fillStyle = ink; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
 
-        for (let s = 0; s < userStrokes.length; s++) {
+        artifactPts = new Array();
+        let s = 0;
+        while (s < userStrokes.length) {
           const pts = userStrokes.at(s);
-          if (pts.length === 0) continue;
           if (pts.length === 1) {
-            const p = pts.at(0);
+            const p = pts.at(0); artifactPts.push(p);
             ctx.beginPath(); ctx.arc(p.x, p.y, p.friction ? 3.2 : 1.5, 0, Math.PI * 2); ctx.fill();
-            continue;
+          } else if (pts.length > 1) {
+            let i = 1;
+            while (i < pts.length) {
+              const p0 = pts.at(i - 1), p1 = pts.at(i); artifactPts.push(p1);
+              ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y);
+              ctx.lineWidth = (p1.friction || p0.friction) ? 3.2 : 1.2;
+              ctx.globalAlpha = (p1.friction || p0.friction) ? 0.95 : 0.45;
+              ctx.stroke();
+              i++;
+            }
           }
-          for (let i = 1; i < pts.length; i++) {
-            const p0 = pts.at(i - 1), p1 = pts.at(i);
-            ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y);
-            ctx.lineWidth = (p1.friction || p0.friction) ? 3.2 : 1.2;
-            ctx.globalAlpha = (p1.friction || p0.friction) ? 0.95 : 0.45;
-            ctx.stroke();
-          }
+          s++;
         }
         canvas.style.display = 'block';
         requestAnimationFrame(() => canvas.classList.add('revealed'));
       }
 
       window.addEventListener('touchstart', (e) => {
-        const t = e.touches.item(0);
-        if (!t) return;
-        if (state === 'idle') onStart(t.clientX, t.clientY); else beginStroke(t.clientX, t.clientY);
+        const t = e.touches.item(0); if (!t) return;
+        if (state === 'idle') onStart(t.clientX, t.clientY);
+        else if (state === 'active') beginStroke(t.clientX, t.clientY);
+        else if (state === 'finished') inspectArtifact(t.clientX, t.clientY);
       }, { passive: false });
 
       window.addEventListener('touchmove', (e) => {
-        e.preventDefault();
-        const t = e.touches.item(0);
-        if (t) onMove(t.clientX, t.clientY);
+        e.preventDefault(); const t = e.touches.item(0); if (t) onMove(t.clientX, t.clientY);
       }, { passive: false });
 
       window.addEventListener('touchend', () => { lastPt = null; curStroke = null; });
-      window.addEventListener('mousedown', (e) => { if (state === 'idle') onStart(e.clientX, e.clientY); else beginStroke(e.clientX, e.clientY); });
+      window.addEventListener('mousedown', (e) => {
+        if (state === 'idle') onStart(e.clientX, e.clientY);
+        else if (state === 'active') beginStroke(e.clientX, e.clientY);
+        else if (state === 'finished') inspectArtifact(e.clientX, e.clientY);
+      });
       window.addEventListener('mousemove', (e) => { if (e.buttons > 0) onMove(e.clientX, e.clientY); });
       window.addEventListener('mouseup', () => { lastPt = null; curStroke = null; });
     })();
