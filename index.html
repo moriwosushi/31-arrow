@@ -55,7 +55,7 @@
     (() => {
       let state = 'idle', hitCount31 = 0, lastPt = null, lastTickTime = 0, isTouchingLine = false;
       let audioCtx = null, droneOsc = null, droneGain = null;
-      let glyphMaskData = null, maskW = 0, maskH = 0;
+      let glyphMaskData = null, maskW = 0, maskH = 0, strokeRadius = 6;
       const LIMIT = 31;
       const intro = document.getElementById('intro'), veil = document.getElementById('blind-veil'), sr = document.getElementById('sr-status');
       const tCanvas = document.getElementById('text-canvas'), tCtx = tCanvas.getContext('2d');
@@ -190,11 +190,10 @@
         tCanvas.width = w * dpr; tCanvas.height = h * dpr; tCtx.scale(dpr, dpr);
         sCanvas.width = w * dpr; sCanvas.height = h * dpr; sCtx.scale(dpr, dpr);
 
-        const style = getComputedStyle(document.documentElement);
-        const ink = style.getPropertyValue('--ink').trim() || '#fafafa';
-        const sand = style.getPropertyValue('--sand').trim() || '#fafafa';
+        const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        const ink = isDark ? '#141414' : '#fafafa';
+        const sand = isDark ? '#111111' : '#fafafa';
 
-        // 下層（紙と文字）：CSSの --paper の上に --ink で文字を描く
         tCtx.clearRect(0, 0, w, h);
         tCtx.strokeStyle = ink;
         tCtx.fillStyle = ink;
@@ -202,9 +201,11 @@
         tCtx.lineJoin = 'round';
 
         const giantSize = Math.min(w * 0.84, h * 0.72);
+        // 消す範囲（半径）を文字の線の太さ(radius)と同じに揃える
+        strokeRadius = Math.max(4, (giantSize * 0.024) * 0.5);
+
         drawGiantGlyph(tCtx, w * 0.5, h * 0.5, giantSize);
 
-        // 当たり判定用マスク（アルファ値で文字の線を検出）
         maskW = Math.floor(w);
         maskH = Math.floor(h);
         const offCanvas = document.createElement('canvas');
@@ -214,13 +215,11 @@
         offCtx.drawImage(tCanvas, 0, 0, maskW, maskH);
         glyphMaskData = offCtx.getImageData(0, 0, maskW, maskH).data;
 
-        // 上層（砂の膜）：CSSの --sand で全体を覆う
         sCtx.globalCompositeOperation = 'source-over';
         sCtx.globalAlpha = 1.0;
         sCtx.fillStyle = sand;
         sCtx.fillRect(0, 0, w, h);
 
-        // 段階消去（1回の通過で12%ずつ薄くなる）
         sCtx.globalCompositeOperation = 'destination-out';
         sCtx.globalAlpha = 0.12;
       }
@@ -228,7 +227,7 @@
       function checkGlyphUnderFinger(x, y) {
         if (!glyphMaskData) return false;
         const ix = Math.floor(x), iy = Math.floor(y);
-        const r = 6;
+        const r = Math.ceil(strokeRadius);
         let dy = -r;
         while (dy <= r) {
           const py = iy + dy;
@@ -250,7 +249,7 @@
 
       function eraseSandStep(x0, y0, x1, y1) {
         const dist = Math.hypot(x1 - x0, y1 - y0);
-        const steps = Math.max(1, Math.floor(dist / 5));
+        const steps = Math.max(1, Math.floor(dist / 3));
         sCtx.fillStyle = '#000000';
         let i = 0;
         while (i <= steps) {
@@ -258,7 +257,7 @@
           const x = x0 + (x1 - x0) * t;
           const y = y0 + (y1 - y0) * t;
           sCtx.beginPath();
-          sCtx.arc(x, y, 18, 0, Math.PI * 2);
+          sCtx.arc(x, y, strokeRadius, 0, Math.PI * 2);
           sCtx.fill();
           i++;
         }
