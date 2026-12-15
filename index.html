@@ -96,7 +96,7 @@
         const hasHenTsukuri = rand() > 0.3;
         const splitX = hasHenTsukuri ? -half * 0.24 : 0;
 
-        const strokes = 8 + Math.floor(rand() * 4);
+        const strokes = 4 + Math.floor(rand() * 4);
         let i = 0;
         while (i < strokes) {
           ctx.beginPath();
@@ -185,9 +185,9 @@
         sCtx.fillStyle = bg;
         sCtx.fillRect(0, 0, w, h);
 
-        // 段階的に砂を削り取る設定（1回の通過で約28%ずつ透明になる）
+        // 段階的に砂を削り取る設定（1回の通過で約12%ずつ透明になる）
         sCtx.globalCompositeOperation = 'destination-out';
-        sCtx.globalAlpha = 0.28;
+        sCtx.globalAlpha = 0.12;
       }
 
       function checkGlyphUnderFinger(x, y) {
