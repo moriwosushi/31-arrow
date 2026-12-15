@@ -180,3 +180,157 @@
 
       let strokeNodes = [];
       const ERASE_RADIUS = 26;
+    　      function generateUnreadableText() {
+        const dpr = window.devicePixelRatio || 1;
+        const width = window.innerWidth;
+        const height = window.innerHeight;
+        canvas.width = width * dpr;
+        canvas.height = height * dpr;
+        ctx.scale(dpr, dpr);
+        strokeNodes = [];
+
+        const cols = 5;
+        const lineCounts = new Array(5, 7, 5, 7, 7);
+        const marginX = width * 0.16;
+        const marginY = height * 0.14;
+        const areaW = width - marginX * 2;
+        const areaH = height - marginY * 2;
+        const colStep = areaW / (cols - 1);
+
+        for (let c = 0; c < cols; c++) {
+          const baseX = width - marginX - c * colStep;
+          const charNum = lineCounts[c];
+          const rowStep = areaH / 7;
+
+          for (let r = 0; r < charNum; r++) {
+            const centerX = baseX + (mulberry32() - 0.5) * 14;
+            const centerY = marginY + r * rowStep + rowStep * 0.5 + (mulberry32() - 0.5) * 14;
+            const size = Math.min(colStep * 0.42, rowStep * 0.38);
+
+            const strokes = 2 + Math.floor(mulberry32() * 3);
+            for (let s = 0; s < strokes; s++) {
+              const x1 = centerX + (mulberry32() - 0.5) * size * 1.4;
+              const y1 = centerY + (mulberry32() - 0.5) * size * 1.4;
+              const angle = (Math.floor(mulberry32() * 8) * Math.PI) / 4 + (mulberry32() - 0.5) * 0.3;
+              const len = size * (0.5 + mulberry32() * 0.9);
+              const x2 = x1 + Math.cos(angle) * len;
+              const y2 = y1 + Math.sin(angle) * len;
+              const cx = (x1 + x2) / 2 + (mulberry32() - 0.5) * size * 0.6;
+              const cy = (y1 + y2) / 2 + (mulberry32() - 0.5) * size * 0.6;
+
+              const steps = Math.max(8, Math.floor(len / 3));
+              for (let i = 0; i <= steps; i++) {
+                const t = i / steps;
+                const px = (1 - t) * (1 - t) * x1 + 2 * (1 - t) * t * cx + t * t * x2;
+                const py = (1 - t) * (1 - t) * y1 + 2 * (1 - t) * t * cy + t * t * y2;
+                strokeNodes.push({
+                  x: px,
+                  y: py,
+                  alive: true,
+                  weight: 1.2 + Math.sin(t * Math.PI) * 1.1
+                });
+              }
+            }
+          }
+        }
+      }
+
+      function startExperience(x, y) {
+        if (currentState !== STATE.IDLE) return;
+        currentState = STATE.ACTIVE;
+        initAudio();
+        generateUnreadableText();
+        introEl.classList.add('hidden');
+        startTime = performance.now();
+        lastPoint = { x, y };
+        processTouch(x, y);
+
+        timerId = setInterval(() => {
+          if (currentState !== STATE.ACTIVE) return;
+          elapsedSeconds = (performance.now() - startTime) / 1000;
+          if (elapsedSeconds >= LIMIT_31) finishExperience();
+        }, 100);
+      }
+
+      function processTouch(x, y) {
+        if (currentState !== STATE.ACTIVE) return;
+        if (lastPoint) {
+          const dx = x - lastPoint.x;
+          const dy = y - lastPoint.y;
+          const distPx = Math.hypot(dx, dy);
+          const unit = Math.min(window.innerWidth, window.innerHeight) / 8;
+          accumulatedDist += distPx / unit;
+        }
+        lastPoint = { x, y };
+
+        let touchedActiveNode = false;
+        const rSq = ERASE_RADIUS * ERASE_RADIUS;
+        for (let i = 0; i < strokeNodes.length; i++) {
+          const node = strokeNodes[i];
+          if (!node.alive) continue;
+          const dx = node.x - x;
+          const dy = node.y - y;
+          if (dx * dx + dy * dy <= rSq) {
+            node.alive = false;
+            touchedActiveNode = true;
+          }
+        }
+
+        if (touchedActiveNode) {
+          hitCount += 1;
+          triggerFrictionHaptic();
+        }
+
+        if (hitCount >= LIMIT_31 || accumulatedDist >= LIMIT_31) {
+          finishExperience();
+        }
+      }
+
+      function finishExperience() {
+        if (currentState === STATE.FINISHED) return;
+        currentState = STATE.FINISHED;
+        if (timerId) {
+          clearInterval(timerId);
+          timerId = null;
+        }
+        triggerFinishSignal();
+        srStatus.textContent = '終了しました。';
+        renderRemainingArtifact();
+        canvas.classList.add('revealed');
+      }
+
+      function renderRemainingArtifact() {
+        ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+        ctx.fillStyle = '#181818';
+        for (let i = 0; i < strokeNodes.length; i++) {
+          const node = strokeNodes[i];
+          if (node.alive) {
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, node.weight, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      window.addEventListener('pointerdown', (e) => {
+        if (currentState === STATE.IDLE) {
+          startExperience(e.clientX, e.clientY);
+        } else if (currentState === STATE.ACTIVE) {
+          lastPoint = { x: e.clientX, y: e.clientY };
+          processTouch(e.clientX, e.clientY);
+        }
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        if (currentState === STATE.ACTIVE && e.buttons > 0) {
+          processTouch(e.clientX, e.clientY);
+        }
+      });
+
+      window.addEventListener('pointerup', () => { lastPoint = null; });
+      window.addEventListener('pointercancel', () => { lastPoint = null; });
+    })();
+  </script>
+</body>
+</html>
+
