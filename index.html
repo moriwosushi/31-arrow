@@ -201,7 +201,7 @@
         tCtx.lineJoin = 'round';
 
         const giantSize = Math.min(w * 0.84, h * 0.72);
-        // センサー判定用の基本半径（文字の線の太さに合わせる）
+        /* Base radius for sensor hit detection (matched to glyph stroke width) */
         strokeRadius = Math.max(4, (giantSize * 0.024) * 0.5);
 
         drawGiantGlyph(tCtx, w * 0.5, h * 0.5, giantSize);
@@ -247,7 +247,6 @@
         return false;
       }
 
-      // センサーの狭さは元のまま、見える消し幅だけを約1.8倍に太くする
       function eraseSandStep(x0, y0, x1, y1) {
         const eraseR = strokeRadius * 2.5;
         const dist = Math.hypot(x1 - x0, y1 - y0);
