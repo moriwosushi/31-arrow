@@ -21,24 +21,26 @@
     #sand-canvas { z-index: 2; }
     #blind-veil { position: fixed; inset: 0; background: var(--bg); z-index: 10; pointer-events: none; transition: opacity 1.8s ease; }
     #blind-veil.revealed { opacity: 0; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
   </style>
 </head>
 <body>
-  <main id="intro">
+  <main id="intro" role="button" tabindex="0" aria-label="振動と音による作品です。消音モードを解除し、画面に触れてください。">
     <p class="main-prompt">触れてください</p>
-    <p class="sub-note">音が出ます（消音モード解除推奨）</p>
+    <p class="sub-note">振動と音による作品です<br>消音モードを解除するとより伝わります</p>
   </main>
 
-  <canvas id="text-canvas"></canvas>
-  <canvas id="sand-canvas"></canvas>
-  <div id="blind-veil"></div>
+  <canvas id="text-canvas" aria-hidden="true"></canvas>
+  <canvas id="sand-canvas" aria-hidden="true"></canvas>
+  <div id="blind-veil" aria-hidden="true"></div>
+  <div id="sr-status" class="sr-only" aria-live="assertive"></div>
 
   <script>
     (() => {
       let state = 'idle', hitCount31 = 0, lastPt = null, audioCtx = null, lastHitTime = 0, lastEmptyTime = 0;
       let glyphMaskData = null, maskW = 0, maskH = 0;
       const LIMIT = 31;
-      const intro = document.getElementById('intro'), veil = document.getElementById('blind-veil');
+      const intro = document.getElementById('intro'), veil = document.getElementById('blind-veil'), sr = document.getElementById('sr-status');
       const tCanvas = document.getElementById('text-canvas'), tCtx = tCanvas.getContext('2d');
       const sCanvas = document.getElementById('sand-canvas'), sCtx = sCanvas.getContext('2d');
 
@@ -50,8 +52,11 @@
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
       }
 
-      // 確実に鳴らすためのシンプルなサイン波発音関数
-      function playTone(freq, duration, volume) {
+      // Androidの物理振動(vibMs)＋全機種共通のクリアな音
+      function playFeedback(freq, duration, volume, vibMs) {
+        if (vibMs && navigator.vibrate) {
+          try { navigator.vibrate(vibMs); } catch (e) {}
+        }
         try {
           const AC = window.AudioContext || window.webkitAudioContext;
           if (!audioCtx && AC) audioCtx = new AC();
@@ -76,11 +81,14 @@
         } catch (e) {}
       }
 
-      // 完成時の3音
-      function playCompleteChord() {
-        playTone(392.00, 0.45, 0.25);
-        setTimeout(() => playTone(493.88, 0.45, 0.25), 160);
-        setTimeout(() => playTone(587.33, 1.10, 0.30), 320);
+      // 完成時の合図（Android 3連振動＋和音）
+      function playCompleteSignal() {
+        if (navigator.vibrate) {
+          try { navigator.vibrate(new Array(120, 80, 120, 80, 320)); } catch (e) {}
+        }
+        playFeedback(392.00, 0.45, 0.25, 0);
+        setTimeout(() => playFeedback(493.88, 0.45, 0.25, 0), 160);
+        setTimeout(() => playFeedback(587.33, 1.10, 0.30, 0), 320);
       }
       function drawGiantGlyph(ctx, cx, cy, sz) {
         const half = sz * 0.45;
@@ -216,8 +224,7 @@
       function onStart(x, y) {
         if (state !== 'idle') return;
         state = 'active';
-        // 最初のタップの瞬間に直接オシレーターを鳴らしてiOSのオーディオを確実に起動
-        playTone(220, 0.08, 0.15);
+        playFeedback(220, 0.08, 0.15, 0);
         setupCanvases();
         intro.classList.add('hidden');
         lastPt = { x, y };
@@ -225,7 +232,7 @@
         if (checkGlyphUnderFinger(x, y)) {
           hitCount31 = 1;
           lastHitTime = performance.now();
-          playTone(330, 0.12, 0.25);
+          playFeedback(330, 0.12, 0.25, 25);
         }
       }
 
@@ -245,18 +252,19 @@
         if (isOnGlyph && now - lastHitTime >= 160) {
           lastHitTime = now;
           hitCount31++;
-          // 文字の線に触れた音（少しずつ音程が上がる）
-          playTone(293.66 + (hitCount31 / LIMIT) * 140, 0.12, 0.25);
+          // 文字の線の上だけAndroidが「コツッ(25ms)」と震え、音程が上がる
+          playFeedback(293.66 + (hitCount31 / LIMIT) * 140, 0.12, 0.25, 25);
 
           if (hitCount31 >= LIMIT) {
             state = 'finished';
-            playCompleteChord();
+            playCompleteSignal();
             veil.classList.add('revealed');
+            sr.textContent = '31。完成しました。';
           }
         } else if (!isOnGlyph && now - lastEmptyTime >= 180) {
           lastEmptyTime = now;
-          // 空白をなぞっている低い微かな音
-          playTone(146.83, 0.06, 0.08);
+          // 空白では震えず、微かな低い音だけ
+          playFeedback(146.83, 0.06, 0.08, 0);
         }
       }
 
