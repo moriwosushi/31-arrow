@@ -21,10 +21,9 @@
       background-color: #fafafa;
       color: #111111;
       font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif;
-      touch-action: none; /* スクロールやズームを防止 */
+      touch-action: none;
     }
 
-    /* 導入画面（最初の接触で消える） */
     #intro {
       position: fixed;
       inset: 0;
@@ -58,7 +57,6 @@
       letter-spacing: 0.1em;
     }
 
-    /* 描画キャンバス（体験中は透明、終了時に現れる） */
     #canvas {
       position: fixed;
       inset: 0;
@@ -72,7 +70,6 @@
       opacity: 1;
     }
 
-    /* スクリーンリーダー用の状態通知（視覚的には非表示） */
     .sr-only {
       position: absolute;
       width: 1px;
@@ -101,25 +98,14 @@
 
   <script>
     (() => {
-      // ==========================================
-      // 1. 状態管理と「31」の閾値設定
-      // ==========================================
-      const STATE = {
-        IDLE: 'idle',
-        ACTIVE: 'active',
-        FINISHED: 'finished'
-      };
+      const STATE = { IDLE: 'idle', ACTIVE: 'active', FINISHED: 'finished' };
       let currentState = STATE.IDLE;
-
       const LIMIT_31 = 31;
       let startTime = 0;
       let timerId = null;
-
-      // 3つの計測値（いずれかが31に達したら強制終了）
-      let elapsedSeconds = 0;     // 秒数
-      let hitCount = 0;           // 見えない線に触れた回数
-      let accumulatedDist = 0;    // 移動距離（単位換算）
-
+      let elapsedSeconds = 0;
+      let hitCount = 0;
+      let accumulatedDist = 0;
       let lastPoint = null;
       let lastHapticTime = 0;
 
@@ -127,83 +113,56 @@
       const canvas = document.getElementById('canvas');
       const ctx = canvas.getContext('2d');
       const srStatus = document.getElementById('sr-status');
-
-      // ==========================================
-      // 2. 触覚・音響フィードバック（iOS / Android両対応）
-      // ==========================================
       let audioCtx = null;
 
       function initAudio() {
         if (!audioCtx) {
           const AudioContext = window.AudioContext || window.webkitAudioContext;
-          if (AudioContext) {
-            audioCtx = new AudioContext();
-          }
+          if (AudioContext) audioCtx = new AudioContext();
         }
-        if (audioCtx && audioCtx.state === 'suspended') {
-          audioCtx.resume();
-        }
+        if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
       }
 
-      // 摩擦の振動（触れた瞬間）
       function triggerFrictionHaptic() {
         const now = performance.now();
-        if (now - lastHapticTime < 45) return; // 連続発火の間隔制限
+        if (now - lastHapticTime < 45) return;
         lastHapticTime = now;
-
-        // Android向け物理バイブレーション
-        if (navigator.vibrate) {
-          navigator.vibrate(18);
-        }
-
-        // iOS・全機種向け：スピーカーを震わせる超低音パルス（擬似ハプティクス）
+        if (navigator.vibrate) navigator.vibrate(18);
         if (audioCtx) {
           try {
             const t = audioCtx.currentTime;
             const osc = audioCtx.createOscillator();
             const gain = audioCtx.createGain();
-
             osc.type = 'sine';
             osc.frequency.setValueAtTime(75, t);
             osc.frequency.exponentialRampToValueAtTime(35, t + 0.025);
-
             gain.gain.setValueAtTime(0.45, t);
             gain.gain.exponentialRampToValueAtTime(0.001, t + 0.028);
-
             osc.connect(gain);
             gain.connect(audioCtx.destination);
-
             osc.start(t);
             osc.stop(t + 0.03);
           } catch (e) {}
         }
       }
 
-      // 終了の合図（視覚によらない2回の脈動）
       function triggerFinishSignal() {
-        if (navigator.vibrate) {
-          navigator.vibrate([220, 140, 320]);
-        }
-
+        if (navigator.vibrate) navigator.vibrate(new Array(220, 140, 320));
         if (audioCtx) {
           try {
             const t = audioCtx.currentTime;
-            [0, 0.36].forEach((offset, idx) => {
+            new Array(0, 0.36).forEach((offset, idx) => {
               const duration = idx === 0 ? 0.2 : 0.32;
               const osc = audioCtx.createOscillator();
               const gain = audioCtx.createGain();
-
               osc.type = 'sine';
               osc.frequency.setValueAtTime(92, t + offset);
               osc.frequency.exponentialRampToValueAtTime(48, t + offset + duration);
-
               gain.gain.setValueAtTime(0.001, t + offset);
               gain.gain.linearRampToValueAtTime(0.5, t + offset + 0.02);
               gain.gain.exponentialRampToValueAtTime(0.001, t + offset + duration);
-
               osc.connect(gain);
               gain.connect(audioCtx.destination);
-
               osc.start(t + offset);
               osc.stop(t + offset + duration + 0.02);
             });
@@ -211,10 +170,6 @@
         }
       }
 
-      // ==========================================
-      // 3. シード値から「誰にも読めない文字の集合」を生成
-      // ==========================================
-      // 毎回アクセス時のタイムスタンプ等をシードにする
       let seed = Date.now() ^ (Math.random() * 0x100000000);
       function mulberry32() {
         let t = seed += 0x6D2B79F5;
@@ -223,114 +178,5 @@
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
       }
 
-      // 線の最小単位（ノードの集合として保持し、触れた部分だけ消去できるようにする）
       let strokeNodes = [];
-      const ERASE_RADIUS = 26; // 指が触れて消える半径(px)
-
-      function generateUnreadableText() {
-        const dpr = window.devicePixelRatio || 1;
-        const width = window.innerWidth;
-        const height = window.innerHeight;
-
-        canvas.width = width * dpr;
-        canvas.height = height * dpr;
-        ctx.scale(dpr, dpr);
-
-        strokeNodes = [];
-
-        // 短歌の5・7・5・7・7を解体したような縦書き5行のグリッド構成
-        const cols = 5;
-        const lineCounts = new Array(5, 7, 5, 7, 7);
-        const marginX = width * 0.16;
-        const marginY = height * 0.14;
-        const areaW = width - marginX * 2;
-        const areaH = height - marginY * 2;
-        const colStep = areaW / (cols - 1);
-
-        for (let c = 0; c < cols; c++) {
-          // 右から左へ配置（縦書きの記憶）
-          const baseX = width - marginX - c * colStep;
-          const charNum = lineCounts[c];
-          const rowStep = areaH / 7;
-
-          for (let r = 0; r < charNum; r++) {
-            const centerX = baseX + (mulberry32() - 0.5) * 14;
-            const centerY = marginY + r * rowStep + rowStep * 0.5 + (mulberry32() - 0.5) * 14;
-            const size = Math.min(colStep * 0.42, rowStep * 0.38);
-
-            // 1つの「文字のようなもの」を2〜4画の筆跡で構築
-            const strokes = 2 + Math.floor(mulberry32() * 3);
-            for (let s = 0; s < strokes; s++) {
-              const x1 = centerX + (mulberry32() - 0.5) * size * 1.4;
-              const y1 = centerY + (mulberry32() - 0.5) * size * 1.4;
-              const angle = (Math.floor(mulberry32() * 8) * Math.PI) / 4 + (mulberry32() - 0.5) * 0.3;
-              const len = size * (0.5 + mulberry32() * 0.9);
-              const x2 = x1 + Math.cos(angle) * len;
-              const y2 = y1 + Math.sin(angle) * len;
-
-              // 曲率（はらい・曲がり）
-              const cx = (x1 + x2) / 2 + (mulberry32() - 0.5) * size * 0.6;
-              const cy = (y1 + y2) / 2 + (mulberry32() - 0.5) * size * 0.6;
-
-              // 線を細かい点（ノード）に分割して保持
-              const steps = Math.max(8, Math.floor(len / 3));
-              for (let i = 0; i <= steps; i++) {
-                const t = i / steps;
-                const px = (1 - t) * (1 - t) * x1 + 2 * (1 - t) * t * cx + t * t * x2;
-                const py = (1 - t) * (1 - t) * y1 + 2 * (1 - t) * t * cy + t * t * y2;
-                strokeNodes.push({
-                  x: px,
-                  y: py,
-                  alive: true,
-                  weight: 1.2 + Math.sin(t * Math.PI) * 1.1
-                });
-              }
-            }
-          }
-        }
-      }
-
-      // ==========================================
-      // 4. 体験の進行と「31」の強制終了
-      // ==========================================
-      function startExperience(x, y) {
-        if (currentState !== STATE.IDLE) return;
-        currentState = STATE.ACTIVE;
-
-        initAudio();
-        generateUnreadableText();
-
-        introEl.classList.add('hidden');
-        startTime = performance.now();
-        lastPoint = { x, y };
-
-        // 最初のタッチ位置でも判定を行う
-        processTouch(x, y);
-
-        // 秒数カウント（31秒で強制終了）
-        timerId = setInterval(() => {
-          if (currentState !== STATE.ACTIVE) return;
-          elapsedSeconds = (performance.now() - startTime) / 1000;
-          if (elapsedSeconds >= LIMIT_31) {
-            finishExperience();
-          }
-        }, 100);
-      }
-
-      function processTouch(x, y) {
-        if (currentState !== STATE.ACTIVE) return;
-
-        // 距離の加算（画面短辺の約1/8を「1単位」とし、約4画面分の移動で31に達するバランス）
-        if (lastPoint) {
-          const dx = x - lastPoint.x;
-          const dy = y - lastPoint.y;
-          const distPx = Math.hypot(dx, dy);
-          const unit = Math.min(window.innerWidth, window.innerHeight) / 8;
-          accumulatedDist += distPx / unit;
-        }
-        lastPoint = { x, y };
-
-        // 残っている線（ノード）との接触判定と消去
-        let touchedActiveNode = false;
-        const rSq = ERASE_RADIUS * ERASE_RADIUS;
-
+      const ERASE_RADIUS = 26;
