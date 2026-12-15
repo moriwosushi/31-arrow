@@ -3,14 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="color-scheme" content="light dark">
   <title>31→</title>
   <style>
+    :root { --bg: #fafafa; --fg: #111111; --sub: #666666; --ink: #181818; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #111111; --fg: #eaeaea; --sub: #888888; --ink: #eaeaea; }
+    }
     * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-    html, body { width: 100%; height: 100%; overflow: hidden; background: #fafafa; color: #111; font-family: "Hiragino Mincho ProN", "Yu Mincho", serif; touch-action: none; }
-    #intro { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 2rem; text-align: center; background: #fafafa; z-index: 10; transition: opacity 0.6s ease; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); font-family: "Hiragino Mincho ProN", "Yu Mincho", serif; touch-action: none; }
+    #intro { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 2rem; text-align: center; background: var(--bg); z-index: 10; transition: opacity 0.6s ease; }
     #intro.hidden { opacity: 0; pointer-events: none; }
     .main-prompt { font-size: 1.25rem; letter-spacing: 0.25em; margin-bottom: 2.5rem; }
-    .sub-note { font-size: 0.75rem; color: #666; line-height: 1.9; letter-spacing: 0.1em; }
+    .sub-note { font-size: 0.75rem; color: var(--sub); line-height: 1.9; letter-spacing: 0.1em; }
     #canvas { display: none; position: fixed; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.8s ease; }
     #canvas.revealed { display: block; opacity: 1; }
     .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
@@ -26,14 +31,10 @@
 
   <script>
     (() => {
-      let state = 'idle';
+      let state = 'idle', startTime = 0, timerId = null, hitCount = 0, distSum = 0;
+      let lastPt = null, lastVib = 0, audioCtx = null, hiddenNodes = new Array(), userStrokes = new Array(), curStroke = null;
       const LIMIT = 31;
-      let startTime = 0, timerId = null, hitCount = 0, distSum = 0;
-      let lastPt = null, lastVib = 0, audioCtx = null, nodes = [];
-      const intro = document.getElementById('intro');
-      const canvas = document.getElementById('canvas');
-      const ctx = canvas.getContext('2d');
-      const sr = document.getElementById('sr-status');
+      const intro = document.getElementById('intro'), canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d'), sr = document.getElementById('sr-status');
 
       function unlockAudio() {
         const AC = window.AudioContext || window.webkitAudioContext;
@@ -41,66 +42,46 @@
         if (!audioCtx) return;
         if (audioCtx.state === 'suspended') audioCtx.resume();
         try {
-          const buf = audioCtx.createBuffer(1, 1, 22050);
-          const src = audioCtx.createBufferSource();
-          src.buffer = buf;
-          src.connect(audioCtx.destination);
-          src.start(0);
+          const b = audioCtx.createBuffer(1, 1, 22050), s = audioCtx.createBufferSource();
+          s.buffer = b; s.connect(audioCtx.destination); s.start(0);
         } catch (e) {}
       }
 
-      // スピーカーに負担をかけない、滑らかな正弦波の微振動パルス
       function hapticPulse() {
-        if (navigator.vibrate) navigator.vibrate(18);
-        if (audioCtx) {
-          try {
-            if (audioCtx.state === 'suspended') audioCtx.resume();
-            const t = audioCtx.currentTime;
-            const osc = audioCtx.createOscillator();
-            const g = audioCtx.createGain();
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(115, t);
-            osc.frequency.exponentialRampToValueAtTime(85, t + 0.045);
-
-            // 急激な音割れを防ぐ滑らかなフェードイン・フェードアウト
-            g.gain.setValueAtTime(0.0001, t);
-            g.gain.linearRampToValueAtTime(0.28, t + 0.008);
-            g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
-
-            osc.connect(g);
-            g.connect(audioCtx.destination);
-            osc.start(t);
-            osc.stop(t + 0.055);
-          } catch (e) {}
-        }
+        if (navigator.vibrate) navigator.vibrate(20);
+        if (!audioCtx) return;
+        try {
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          const t = audioCtx.currentTime, o = audioCtx.createOscillator(), g = audioCtx.createGain();
+          o.type = 'sine';
+          o.frequency.setValueAtTime(220, t);
+          o.frequency.exponentialRampToValueAtTime(140, t + 0.055);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.linearRampToValueAtTime(0.45, t + 0.01);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+          o.connect(g); g.connect(audioCtx.destination);
+          o.start(t); o.stop(t + 0.065);
+        } catch (e) {}
       }
 
-      // 終了の合図（柔らかく低い2回の脈動）
       function finishSignal() {
         if (navigator.vibrate) navigator.vibrate(new Array(220, 150, 320));
-        if (audioCtx) {
-          try {
-            if (audioCtx.state === 'suspended') audioCtx.resume();
-            const t = audioCtx.currentTime;
-            new Array(0, 0.4).forEach((off, idx) => {
-              const dur = idx === 0 ? 0.22 : 0.34;
-              const osc = audioCtx.createOscillator();
-              const g = audioCtx.createGain();
-              osc.type = 'sine';
-              osc.frequency.setValueAtTime(110, t + off);
-              osc.frequency.exponentialRampToValueAtTime(75, t + off + dur);
-
-              g.gain.setValueAtTime(0.0001, t + off);
-              g.gain.linearRampToValueAtTime(0.32, t + off + 0.03);
-              g.gain.exponentialRampToValueAtTime(0.0001, t + off + dur);
-
-              osc.connect(g);
-              g.connect(audioCtx.destination);
-              osc.start(t + off);
-              osc.stop(t + off + dur + 0.03);
-            });
-          } catch (e) {}
-        }
+        if (!audioCtx) return;
+        try {
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          const t = audioCtx.currentTime;
+          new Array(0, 0.38).forEach((off, idx) => {
+            const dur = idx === 0 ? 0.2 : 0.32, o = audioCtx.createOscillator(), g = audioCtx.createGain();
+            o.type = 'sine';
+            o.frequency.setValueAtTime(190, t + off);
+            o.frequency.exponentialRampToValueAtTime(120, t + off + dur);
+            g.gain.setValueAtTime(0.0001, t + off);
+            g.gain.linearRampToValueAtTime(0.45, t + off + 0.025);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + off + dur);
+            o.connect(g); g.connect(audioCtx.destination);
+            o.start(t + off); o.stop(t + off + dur + 0.03);
+          });
+        } catch (e) {}
       }
 
       let seed = Date.now() ^ (Math.random() * 0x100000000);
@@ -111,35 +92,24 @@
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
       }
 
-      function buildText() {
-        nodes = [];
-        const w = window.innerWidth, h = window.innerHeight;
-        const cols = 5, counts = new Array(5, 7, 5, 7, 7);
-        const mx = w * 0.16, my = h * 0.14;
-        const colStep = (w - mx * 2) / (cols - 1), rowStep = (h - my * 2) / 7;
-
-        for (let c = 0; c < cols; c++) {
-          const bx = w - mx - c * colStep;
-          for (let r = 0; r < counts[c]; r++) {
-            const cx0 = bx + (rand() - 0.5) * 14;
-            const cy0 = my + r * rowStep + rowStep * 0.5 + (rand() - 0.5) * 14;
-            const sz = Math.min(colStep * 0.42, rowStep * 0.38);
-            const strokes = 2 + Math.floor(rand() * 3);
+      function buildHiddenForm() {
+        hiddenNodes = new Array();
+        const w = window.innerWidth, h = window.innerHeight, counts = new Array(5, 7, 5, 7, 7);
+        const mx = w * 0.16, my = h * 0.14, colStep = (w - mx * 2) / 4, rowStep = (h - my * 2) / 7;
+        for (let c = 0; c < 5; c++) {
+          const bx = w - mx - c * colStep, charNum = counts.at(c);
+          for (let r = 0; r < charNum; r++) {
+            const cx0 = bx + (rand() - 0.5) * 14, cy0 = my + r * rowStep + rowStep * 0.5 + (rand() - 0.5) * 14;
+            const sz = Math.min(colStep * 0.42, rowStep * 0.38), strokes = 2 + Math.floor(rand() * 3);
             for (let s = 0; s < strokes; s++) {
               const x1 = cx0 + (rand() - 0.5) * sz * 1.4, y1 = cy0 + (rand() - 0.5) * sz * 1.4;
-              const ang = (Math.floor(rand() * 8) * Math.PI) / 4 + (rand() - 0.5) * 0.3;
-              const len = sz * (0.5 + rand() * 0.9);
+              const ang = (Math.floor(rand() * 8) * Math.PI) / 4 + (rand() - 0.5) * 0.3, len = sz * (0.5 + rand() * 0.9);
               const x2 = x1 + Math.cos(ang) * len, y2 = y1 + Math.sin(ang) * len;
-              const cx = (x1 + x2) / 2 + (rand() - 0.5) * sz * 0.6;
-              const cy = (y1 + y2) / 2 + (rand() - 0.5) * sz * 0.6;
+              const cx = (x1 + x2) / 2 + (rand() - 0.5) * sz * 0.6, cy = (y1 + y2) / 2 + (rand() - 0.5) * sz * 0.6;
               const steps = Math.max(8, Math.floor(len / 3));
               for (let i = 0; i <= steps; i++) {
                 const t = i / steps;
-                nodes.push({
-                  x: (1 - t) * (1 - t) * x1 + 2 * (1 - t) * t * cx + t * t * x2,
-                  y: (1 - t) * (1 - t) * y1 + 2 * (1 - t) * t * cy + t * t * y2,
-                  alive: true, weight: 1.2 + Math.sin(t * Math.PI) * 1.1
-                });
+                hiddenNodes.push({ x: (1 - t) ** 2 * x1 + 2 * (1 - t) * t * cx + t ** 2 * x2, y: (1 - t) ** 2 * y1 + 2 * (1 - t) * t * cy + t ** 2 * y2, alive: true });
               }
             }
           }
@@ -150,41 +120,32 @@
         if (state !== 'idle') return;
         state = 'active';
         unlockAudio();
-        buildText();
+        buildHiddenForm();
         intro.classList.add('hidden');
         startTime = performance.now();
+        beginStroke(x, y);
+        timerId = setInterval(() => { if (state === 'active' && (performance.now() - startTime) / 1000 >= LIMIT) onFinish(); }, 100);
+      }
+
+      function beginStroke(x, y) {
         lastPt = { x, y };
-        timerId = setInterval(() => {
-          if (state === 'active' && (performance.now() - startTime) / 1000 >= LIMIT) onFinish();
-        }, 100);
+        curStroke = new Array();
+        userStrokes.push(curStroke);
+        onMove(x, y);
       }
 
       function onMove(x, y) {
         if (state !== 'active') return;
-        if (lastPt) {
-          const dist = Math.hypot(x - lastPt.x, y - lastPt.y);
-          // 画面短辺の約半分を1単位とし、画面を約15往復すると31に達するバランス
-          distSum += dist / (Math.min(window.innerWidth, window.innerHeight) * 0.45);
-        }
+        if (lastPt) distSum += Math.hypot(x - lastPt.x, y - lastPt.y) / (Math.min(window.innerWidth, window.innerHeight) * 0.45);
         lastPt = { x, y };
-
         let hit = false;
-        for (let i = 0; i < nodes.length; i++) {
-          const n = nodes[i];
-          if (n.alive && (n.x - x) ** 2 + (n.y - y) ** 2 <= 625) {
-            n.alive = false;
-            hit = true;
-          }
+        for (let i = 0; i < hiddenNodes.length; i++) {
+          const n = hiddenNodes.at(i);
+          if (n.alive && (n.x - x) ** 2 + (n.y - y) ** 2 <= 625) { n.alive = false; hit = true; }
         }
-
-        // 85ミリ秒ごとに1回の「摩擦」としてカウント＆発音（すぐに終わらないよう調整）
+        if (curStroke) curStroke.push({ x, y, friction: hit });
         const now = performance.now();
-        if (hit && now - lastVib >= 85) {
-          lastVib = now;
-          hitCount++;
-          hapticPulse();
-        }
-
+        if (hit && now - lastVib >= 85) { lastVib = now; hitCount++; hapticPulse(); }
         if (hitCount >= LIMIT || distSum >= LIMIT) onFinish();
       }
 
@@ -194,19 +155,26 @@
         clearInterval(timerId);
         finishSignal();
         sr.textContent = '終了しました。';
-
-        const dpr = window.devicePixelRatio || 1;
-        const w = window.innerWidth, h = window.innerHeight;
-        canvas.width = w * dpr;
-        canvas.height = h * dpr;
-        ctx.scale(dpr, dpr);
+        const dpr = window.devicePixelRatio || 1, w = window.innerWidth, h = window.innerHeight;
+        canvas.width = w * dpr; canvas.height = h * dpr; ctx.scale(dpr, dpr);
         ctx.clearRect(0, 0, w, h);
-        ctx.fillStyle = '#181818';
-        for (let i = 0; i < nodes.length; i++) {
-          if (nodes[i].alive) {
-            ctx.beginPath();
-            ctx.arc(nodes[i].x, nodes[i].y, nodes[i].weight, 0, Math.PI * 2);
-            ctx.fill();
+        const ink = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim() || '#181818';
+        ctx.strokeStyle = ink; ctx.fillStyle = ink; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+
+        for (let s = 0; s < userStrokes.length; s++) {
+          const pts = userStrokes.at(s);
+          if (pts.length === 0) continue;
+          if (pts.length === 1) {
+            const p = pts.at(0);
+            ctx.beginPath(); ctx.arc(p.x, p.y, p.friction ? 3.2 : 1.5, 0, Math.PI * 2); ctx.fill();
+            continue;
+          }
+          for (let i = 1; i < pts.length; i++) {
+            const p0 = pts.at(i - 1), p1 = pts.at(i);
+            ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y);
+            ctx.lineWidth = (p1.friction || p0.friction) ? 3.2 : 1.2;
+            ctx.globalAlpha = (p1.friction || p0.friction) ? 0.95 : 0.45;
+            ctx.stroke();
           }
         }
         canvas.style.display = 'block';
@@ -214,24 +182,21 @@
       }
 
       window.addEventListener('touchstart', (e) => {
-        const t = e.touches[0];
-        if (state === 'idle') onStart(t.clientX, t.clientY);
-        else { lastPt = { x: t.clientX, y: t.clientY }; onMove(t.clientX, t.clientY); }
+        const t = e.touches.item(0);
+        if (!t) return;
+        if (state === 'idle') onStart(t.clientX, t.clientY); else beginStroke(t.clientX, t.clientY);
       }, { passive: false });
 
       window.addEventListener('touchmove', (e) => {
         e.preventDefault();
-        const t = e.touches[0];
-        onMove(t.clientX, t.clientY);
+        const t = e.touches.item(0);
+        if (t) onMove(t.clientX, t.clientY);
       }, { passive: false });
 
-      window.addEventListener('touchend', () => { lastPt = null; });
-      window.addEventListener('mousedown', (e) => {
-        if (state === 'idle') onStart(e.clientX, e.clientY);
-        else { lastPt = { x: e.clientX, y: e.clientY }; onMove(e.clientX, e.clientY); }
-      });
+      window.addEventListener('touchend', () => { lastPt = null; curStroke = null; });
+      window.addEventListener('mousedown', (e) => { if (state === 'idle') onStart(e.clientX, e.clientY); else beginStroke(e.clientX, e.clientY); });
       window.addEventListener('mousemove', (e) => { if (e.buttons > 0) onMove(e.clientX, e.clientY); });
-      window.addEventListener('mouseup', () => { lastPt = null; });
+      window.addEventListener('mouseup', () => { lastPt = null; curStroke = null; });
     })();
   </script>
 </body>
