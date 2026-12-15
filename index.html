@@ -7,11 +7,11 @@
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #fafafa; color: #111; font-family: "Hiragino Mincho ProN", "Yu Mincho", serif; touch-action: none; }
-    #intro { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 2rem; text-align: center; background: #fafafa; z-index: 20; transition: opacity 0.6s ease; }
+    #intro { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 2rem; text-align: center; background: #fafafa; z-index: 10; transition: opacity 0.6s ease; }
     #intro.hidden { opacity: 0; pointer-events: none; }
     .main-prompt { font-size: 1.25rem; letter-spacing: 0.25em; margin-bottom: 2.5rem; }
     .sub-note { font-size: 0.75rem; color: #666; line-height: 1.9; letter-spacing: 0.1em; }
-    #canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: none; opacity: 0; transition: opacity 1.8s ease; z-index: 10; }
+    #canvas { display: none; position: fixed; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.8s ease; }
     #canvas.revealed { display: block; opacity: 1; }
     .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
   </style>
@@ -35,41 +35,37 @@
       const ctx = canvas.getContext('2d');
       const sr = document.getElementById('sr-status');
 
-      function initAudio() {
+      function unlockAudio() {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!audioCtx && AC) audioCtx = new AC();
-        if (audioCtx) {
-          if (audioCtx.state === 'suspended') audioCtx.resume();
-          // iOS Safariのオーディオ制限を確実に解除する無音パルス
+        if (!audioCtx) return;
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        try {
           const buf = audioCtx.createBuffer(1, 1, 22050);
           const src = audioCtx.createBufferSource();
           src.buffer = buf;
           src.connect(audioCtx.destination);
           src.start(0);
-        }
+        } catch (e) {}
       }
 
-      // iPhoneのスピーカーを物理的に共振させる触覚パルス
+      // スピーカーに負担をかけない、滑らかな正弦波の微振動パルス
       function hapticPulse() {
-        const now = performance.now();
-        if (now - lastVib < 55) return;
-        lastVib = now;
-
-        if (navigator.vibrate) navigator.vibrate(25);
-
+        if (navigator.vibrate) navigator.vibrate(18);
         if (audioCtx) {
           try {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
             const t = audioCtx.currentTime;
             const osc = audioCtx.createOscillator();
             const g = audioCtx.createGain();
-            // スマホスピーカーが最も震える150Hz付近の三角波
-            osc.type = 'triangle';
-            osc.frequency.setValueAtTime(165, t);
-            osc.frequency.exponentialRampToValueAtTime(55, t + 0.045);
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(115, t);
+            osc.frequency.exponentialRampToValueAtTime(85, t + 0.045);
 
-            g.gain.setValueAtTime(0.01, t);
-            g.gain.linearRampToValueAtTime(0.95, t + 0.005);
-            g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+            // 急激な音割れを防ぐ滑らかなフェードイン・フェードアウト
+            g.gain.setValueAtTime(0.0001, t);
+            g.gain.linearRampToValueAtTime(0.28, t + 0.008);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
 
             osc.connect(g);
             g.connect(audioCtx.destination);
@@ -79,28 +75,29 @@
         }
       }
 
-      // 終了時の2回の強い脈動
+      // 終了の合図（柔らかく低い2回の脈動）
       function finishSignal() {
-        if (navigator.vibrate) navigator.vibrate(new Array(240, 150, 340));
+        if (navigator.vibrate) navigator.vibrate(new Array(220, 150, 320));
         if (audioCtx) {
           try {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
             const t = audioCtx.currentTime;
-            new Array(0, 0.38).forEach((off, idx) => {
-              const dur = idx === 0 ? 0.22 : 0.35;
+            new Array(0, 0.4).forEach((off, idx) => {
+              const dur = idx === 0 ? 0.22 : 0.34;
               const osc = audioCtx.createOscillator();
               const g = audioCtx.createGain();
-              osc.type = 'triangle';
-              osc.frequency.setValueAtTime(150, t + off);
-              osc.frequency.exponentialRampToValueAtTime(50, t + off + dur);
+              osc.type = 'sine';
+              osc.frequency.setValueAtTime(110, t + off);
+              osc.frequency.exponentialRampToValueAtTime(75, t + off + dur);
 
-              g.gain.setValueAtTime(0.01, t + off);
-              g.gain.linearRampToValueAtTime(0.95, t + off + 0.015);
-              g.gain.exponentialRampToValueAtTime(0.001, t + off + dur);
+              g.gain.setValueAtTime(0.0001, t + off);
+              g.gain.linearRampToValueAtTime(0.32, t + off + 0.03);
+              g.gain.exponentialRampToValueAtTime(0.0001, t + off + dur);
 
               osc.connect(g);
               g.connect(audioCtx.destination);
               osc.start(t + off);
-              osc.stop(t + off + dur + 0.02);
+              osc.stop(t + off + dur + 0.03);
             });
           } catch (e) {}
         }
@@ -152,12 +149,11 @@
       function onStart(x, y) {
         if (state !== 'idle') return;
         state = 'active';
-        initAudio();
+        unlockAudio();
         buildText();
         intro.classList.add('hidden');
         startTime = performance.now();
         lastPt = { x, y };
-        onMove(x, y);
         timerId = setInterval(() => {
           if (state === 'active' && (performance.now() - startTime) / 1000 >= LIMIT) onFinish();
         }, 100);
@@ -167,19 +163,28 @@
         if (state !== 'active') return;
         if (lastPt) {
           const dist = Math.hypot(x - lastPt.x, y - lastPt.y);
-          // 距離単位を少し長めに調整（画面短辺の1/5を1単位とし、約6画面分の移動で31に到達）
-          distSum += dist / (Math.min(window.innerWidth, window.innerHeight) / 5);
+          // 画面短辺の約半分を1単位とし、画面を約15往復すると31に達するバランス
+          distSum += dist / (Math.min(window.innerWidth, window.innerHeight) * 0.45);
         }
         lastPt = { x, y };
+
         let hit = false;
         for (let i = 0; i < nodes.length; i++) {
           const n = nodes[i];
-          if (n.alive && (n.x - x) ** 2 + (n.y - y) ** 2 <= 676) {
+          if (n.alive && (n.x - x) ** 2 + (n.y - y) ** 2 <= 625) {
             n.alive = false;
             hit = true;
           }
         }
-        if (hit) { hitCount++; hapticPulse(); }
+
+        // 85ミリ秒ごとに1回の「摩擦」としてカウント＆発音（すぐに終わらないよう調整）
+        const now = performance.now();
+        if (hit && now - lastVib >= 85) {
+          lastVib = now;
+          hitCount++;
+          hapticPulse();
+        }
+
         if (hitCount >= LIMIT || distSum >= LIMIT) onFinish();
       }
 
@@ -190,7 +195,6 @@
         finishSignal();
         sr.textContent = '終了しました。';
 
-        // 終了した瞬間に初めてCanvasを準備して描画する
         const dpr = window.devicePixelRatio || 1;
         const w = window.innerWidth, h = window.innerHeight;
         canvas.width = w * dpr;
@@ -206,9 +210,7 @@
           }
         }
         canvas.style.display = 'block';
-        requestAnimationFrame(() => {
-          canvas.classList.add('revealed');
-        });
+        requestAnimationFrame(() => canvas.classList.add('revealed'));
       }
 
       window.addEventListener('touchstart', (e) => {
