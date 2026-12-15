@@ -5,229 +5,143 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>31→</title>
   <style>
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-      user-select: none;
-      -webkit-user-select: none;
-      -webkit-touch-callout: none;
-    }
-
-    html, body {
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background-color: #fafafa;
-      color: #111111;
-      font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif;
-      touch-action: none;
-    }
-
-    #intro {
-      position: fixed;
-      inset: 0;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      align-items: center;
-      padding: 2rem;
-      text-align: center;
-      background-color: #fafafa;
-      z-index: 10;
-      transition: opacity 0.8s ease;
-    }
-
-    #intro.hidden {
-      opacity: 0;
-      pointer-events: none;
-    }
-
-    .main-prompt {
-      font-size: 1.25rem;
-      letter-spacing: 0.25em;
-      margin-bottom: 2.5rem;
-      font-weight: normal;
-    }
-
-    .sub-note {
-      font-size: 0.75rem;
-      color: #666666;
-      line-height: 1.9;
-      letter-spacing: 0.1em;
-    }
-
-    #canvas {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      opacity: 0;
-      transition: opacity 1.8s ease;
-    }
-
-    #canvas.revealed {
-      opacity: 1;
-    }
-
-    .sr-only {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      padding: 0;
-      margin: -1px;
-      overflow: hidden;
-      clip: rect(0, 0, 0, 0);
-      white-space: nowrap;
-      border: 0;
-    }
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #fafafa; color: #111; font-family: "Hiragino Mincho ProN", "Yu Mincho", serif; touch-action: none; }
+    #intro { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 2rem; text-align: center; background: #fafafa; z-index: 20; transition: opacity 0.6s ease; }
+    #intro.hidden { opacity: 0; pointer-events: none; }
+    .main-prompt { font-size: 1.25rem; letter-spacing: 0.25em; margin-bottom: 2.5rem; }
+    .sub-note { font-size: 0.75rem; color: #666; line-height: 1.9; letter-spacing: 0.1em; }
+    #canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: none; opacity: 0; transition: opacity 1.8s ease; z-index: 10; }
+    #canvas.revealed { display: block; opacity: 1; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
   </style>
 </head>
 <body>
-
   <main id="intro" role="button" tabindex="0" aria-label="振動による作品です。消音モードを解除し、画面に触れてください。">
     <p class="main-prompt">触れてください</p>
-    <p class="sub-note">
-      振動による作品です<br>
-      消音モードを解除するとより伝わります
-    </p>
+    <p class="sub-note">振動による作品です<br>消音モードを解除するとより伝わります</p>
   </main>
-
   <canvas id="canvas" aria-hidden="true"></canvas>
   <div id="sr-status" class="sr-only" aria-live="assertive"></div>
 
   <script>
     (() => {
-      const STATE = { IDLE: 'idle', ACTIVE: 'active', FINISHED: 'finished' };
-      let currentState = STATE.IDLE;
-      const LIMIT_31 = 31;
-      let startTime = 0;
-      let timerId = null;
-      let elapsedSeconds = 0;
-      let hitCount = 0;
-      let accumulatedDist = 0;
-      let lastPoint = null;
-      let lastHapticTime = 0;
-
-      const introEl = document.getElementById('intro');
+      let state = 'idle';
+      const LIMIT = 31;
+      let startTime = 0, timerId = null, hitCount = 0, distSum = 0;
+      let lastPt = null, lastVib = 0, audioCtx = null, nodes = [];
+      const intro = document.getElementById('intro');
       const canvas = document.getElementById('canvas');
       const ctx = canvas.getContext('2d');
-      const srStatus = document.getElementById('sr-status');
-      let audioCtx = null;
+      const sr = document.getElementById('sr-status');
 
       function initAudio() {
-        if (!audioCtx) {
-          const AudioContext = window.AudioContext || window.webkitAudioContext;
-          if (AudioContext) audioCtx = new AudioContext();
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!audioCtx && AC) audioCtx = new AC();
+        if (audioCtx) {
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          // iOS Safariのオーディオ制限を確実に解除する無音パルス
+          const buf = audioCtx.createBuffer(1, 1, 22050);
+          const src = audioCtx.createBufferSource();
+          src.buffer = buf;
+          src.connect(audioCtx.destination);
+          src.start(0);
         }
-        if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
       }
 
-      function triggerFrictionHaptic() {
+      // iPhoneのスピーカーを物理的に共振させる触覚パルス
+      function hapticPulse() {
         const now = performance.now();
-        if (now - lastHapticTime < 45) return;
-        lastHapticTime = now;
-        if (navigator.vibrate) navigator.vibrate(18);
+        if (now - lastVib < 55) return;
+        lastVib = now;
+
+        if (navigator.vibrate) navigator.vibrate(25);
+
         if (audioCtx) {
           try {
             const t = audioCtx.currentTime;
             const osc = audioCtx.createOscillator();
-            const gain = audioCtx.createGain();
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(75, t);
-            osc.frequency.exponentialRampToValueAtTime(35, t + 0.025);
-            gain.gain.setValueAtTime(0.45, t);
-            gain.gain.exponentialRampToValueAtTime(0.001, t + 0.028);
-            osc.connect(gain);
-            gain.connect(audioCtx.destination);
+            const g = audioCtx.createGain();
+            // スマホスピーカーが最も震える150Hz付近の三角波
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(165, t);
+            osc.frequency.exponentialRampToValueAtTime(55, t + 0.045);
+
+            g.gain.setValueAtTime(0.01, t);
+            g.gain.linearRampToValueAtTime(0.95, t + 0.005);
+            g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+
+            osc.connect(g);
+            g.connect(audioCtx.destination);
             osc.start(t);
-            osc.stop(t + 0.03);
+            osc.stop(t + 0.055);
           } catch (e) {}
         }
       }
 
-      function triggerFinishSignal() {
-        if (navigator.vibrate) navigator.vibrate(new Array(220, 140, 320));
+      // 終了時の2回の強い脈動
+      function finishSignal() {
+        if (navigator.vibrate) navigator.vibrate(new Array(240, 150, 340));
         if (audioCtx) {
           try {
             const t = audioCtx.currentTime;
-            new Array(0, 0.36).forEach((offset, idx) => {
-              const duration = idx === 0 ? 0.2 : 0.32;
+            new Array(0, 0.38).forEach((off, idx) => {
+              const dur = idx === 0 ? 0.22 : 0.35;
               const osc = audioCtx.createOscillator();
-              const gain = audioCtx.createGain();
-              osc.type = 'sine';
-              osc.frequency.setValueAtTime(92, t + offset);
-              osc.frequency.exponentialRampToValueAtTime(48, t + offset + duration);
-              gain.gain.setValueAtTime(0.001, t + offset);
-              gain.gain.linearRampToValueAtTime(0.5, t + offset + 0.02);
-              gain.gain.exponentialRampToValueAtTime(0.001, t + offset + duration);
-              osc.connect(gain);
-              gain.connect(audioCtx.destination);
-              osc.start(t + offset);
-              osc.stop(t + offset + duration + 0.02);
+              const g = audioCtx.createGain();
+              osc.type = 'triangle';
+              osc.frequency.setValueAtTime(150, t + off);
+              osc.frequency.exponentialRampToValueAtTime(50, t + off + dur);
+
+              g.gain.setValueAtTime(0.01, t + off);
+              g.gain.linearRampToValueAtTime(0.95, t + off + 0.015);
+              g.gain.exponentialRampToValueAtTime(0.001, t + off + dur);
+
+              osc.connect(g);
+              g.connect(audioCtx.destination);
+              osc.start(t + off);
+              osc.stop(t + off + dur + 0.02);
             });
           } catch (e) {}
         }
       }
 
       let seed = Date.now() ^ (Math.random() * 0x100000000);
-      function mulberry32() {
+      function rand() {
         let t = seed += 0x6D2B79F5;
         t = Math.imul(t ^ (t >>> 15), t | 1);
         t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
       }
 
-      let strokeNodes = [];
-      const ERASE_RADIUS = 26;
-    　      function generateUnreadableText() {
-        const dpr = window.devicePixelRatio || 1;
-        const width = window.innerWidth;
-        const height = window.innerHeight;
-        canvas.width = width * dpr;
-        canvas.height = height * dpr;
-        ctx.scale(dpr, dpr);
-        strokeNodes = [];
-
-        const cols = 5;
-        const lineCounts = new Array(5, 7, 5, 7, 7);
-        const marginX = width * 0.16;
-        const marginY = height * 0.14;
-        const areaW = width - marginX * 2;
-        const areaH = height - marginY * 2;
-        const colStep = areaW / (cols - 1);
+      function buildText() {
+        nodes = [];
+        const w = window.innerWidth, h = window.innerHeight;
+        const cols = 5, counts = new Array(5, 7, 5, 7, 7);
+        const mx = w * 0.16, my = h * 0.14;
+        const colStep = (w - mx * 2) / (cols - 1), rowStep = (h - my * 2) / 7;
 
         for (let c = 0; c < cols; c++) {
-          const baseX = width - marginX - c * colStep;
-          const charNum = lineCounts[c];
-          const rowStep = areaH / 7;
-
-          for (let r = 0; r < charNum; r++) {
-            const centerX = baseX + (mulberry32() - 0.5) * 14;
-            const centerY = marginY + r * rowStep + rowStep * 0.5 + (mulberry32() - 0.5) * 14;
-            const size = Math.min(colStep * 0.42, rowStep * 0.38);
-
-            const strokes = 2 + Math.floor(mulberry32() * 3);
+          const bx = w - mx - c * colStep;
+          for (let r = 0; r < counts[c]; r++) {
+            const cx0 = bx + (rand() - 0.5) * 14;
+            const cy0 = my + r * rowStep + rowStep * 0.5 + (rand() - 0.5) * 14;
+            const sz = Math.min(colStep * 0.42, rowStep * 0.38);
+            const strokes = 2 + Math.floor(rand() * 3);
             for (let s = 0; s < strokes; s++) {
-              const x1 = centerX + (mulberry32() - 0.5) * size * 1.4;
-              const y1 = centerY + (mulberry32() - 0.5) * size * 1.4;
-              const angle = (Math.floor(mulberry32() * 8) * Math.PI) / 4 + (mulberry32() - 0.5) * 0.3;
-              const len = size * (0.5 + mulberry32() * 0.9);
-              const x2 = x1 + Math.cos(angle) * len;
-              const y2 = y1 + Math.sin(angle) * len;
-              const cx = (x1 + x2) / 2 + (mulberry32() - 0.5) * size * 0.6;
-              const cy = (y1 + y2) / 2 + (mulberry32() - 0.5) * size * 0.6;
-
+              const x1 = cx0 + (rand() - 0.5) * sz * 1.4, y1 = cy0 + (rand() - 0.5) * sz * 1.4;
+              const ang = (Math.floor(rand() * 8) * Math.PI) / 4 + (rand() - 0.5) * 0.3;
+              const len = sz * (0.5 + rand() * 0.9);
+              const x2 = x1 + Math.cos(ang) * len, y2 = y1 + Math.sin(ang) * len;
+              const cx = (x1 + x2) / 2 + (rand() - 0.5) * sz * 0.6;
+              const cy = (y1 + y2) / 2 + (rand() - 0.5) * sz * 0.6;
               const steps = Math.max(8, Math.floor(len / 3));
               for (let i = 0; i <= steps; i++) {
                 const t = i / steps;
-                const px = (1 - t) * (1 - t) * x1 + 2 * (1 - t) * t * cx + t * t * x2;
-                const py = (1 - t) * (1 - t) * y1 + 2 * (1 - t) * t * cy + t * t * y2;
-                strokeNodes.push({
-                  x: px,
-                  y: py,
-                  alive: true,
-                  weight: 1.2 + Math.sin(t * Math.PI) * 1.1
+                nodes.push({
+                  x: (1 - t) * (1 - t) * x1 + 2 * (1 - t) * t * cx + t * t * x2,
+                  y: (1 - t) * (1 - t) * y1 + 2 * (1 - t) * t * cy + t * t * y2,
+                  alive: true, weight: 1.2 + Math.sin(t * Math.PI) * 1.1
                 });
               }
             }
@@ -235,102 +149,88 @@
         }
       }
 
-      function startExperience(x, y) {
-        if (currentState !== STATE.IDLE) return;
-        currentState = STATE.ACTIVE;
+      function onStart(x, y) {
+        if (state !== 'idle') return;
+        state = 'active';
         initAudio();
-        generateUnreadableText();
-        introEl.classList.add('hidden');
+        buildText();
+        intro.classList.add('hidden');
         startTime = performance.now();
-        lastPoint = { x, y };
-        processTouch(x, y);
-
+        lastPt = { x, y };
+        onMove(x, y);
         timerId = setInterval(() => {
-          if (currentState !== STATE.ACTIVE) return;
-          elapsedSeconds = (performance.now() - startTime) / 1000;
-          if (elapsedSeconds >= LIMIT_31) finishExperience();
+          if (state === 'active' && (performance.now() - startTime) / 1000 >= LIMIT) onFinish();
         }, 100);
       }
 
-      function processTouch(x, y) {
-        if (currentState !== STATE.ACTIVE) return;
-        if (lastPoint) {
-          const dx = x - lastPoint.x;
-          const dy = y - lastPoint.y;
-          const distPx = Math.hypot(dx, dy);
-          const unit = Math.min(window.innerWidth, window.innerHeight) / 8;
-          accumulatedDist += distPx / unit;
+      function onMove(x, y) {
+        if (state !== 'active') return;
+        if (lastPt) {
+          const dist = Math.hypot(x - lastPt.x, y - lastPt.y);
+          // 距離単位を少し長めに調整（画面短辺の1/5を1単位とし、約6画面分の移動で31に到達）
+          distSum += dist / (Math.min(window.innerWidth, window.innerHeight) / 5);
         }
-        lastPoint = { x, y };
-
-        let touchedActiveNode = false;
-        const rSq = ERASE_RADIUS * ERASE_RADIUS;
-        for (let i = 0; i < strokeNodes.length; i++) {
-          const node = strokeNodes[i];
-          if (!node.alive) continue;
-          const dx = node.x - x;
-          const dy = node.y - y;
-          if (dx * dx + dy * dy <= rSq) {
-            node.alive = false;
-            touchedActiveNode = true;
+        lastPt = { x, y };
+        let hit = false;
+        for (let i = 0; i < nodes.length; i++) {
+          const n = nodes[i];
+          if (n.alive && (n.x - x) ** 2 + (n.y - y) ** 2 <= 676) {
+            n.alive = false;
+            hit = true;
           }
         }
-
-        if (touchedActiveNode) {
-          hitCount += 1;
-          triggerFrictionHaptic();
-        }
-
-        if (hitCount >= LIMIT_31 || accumulatedDist >= LIMIT_31) {
-          finishExperience();
-        }
+        if (hit) { hitCount++; hapticPulse(); }
+        if (hitCount >= LIMIT || distSum >= LIMIT) onFinish();
       }
 
-      function finishExperience() {
-        if (currentState === STATE.FINISHED) return;
-        currentState = STATE.FINISHED;
-        if (timerId) {
-          clearInterval(timerId);
-          timerId = null;
-        }
-        triggerFinishSignal();
-        srStatus.textContent = '終了しました。';
-        renderRemainingArtifact();
-        canvas.classList.add('revealed');
-      }
+      function onFinish() {
+        if (state === 'finished') return;
+        state = 'finished';
+        clearInterval(timerId);
+        finishSignal();
+        sr.textContent = '終了しました。';
 
-      function renderRemainingArtifact() {
-        ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+        // 終了した瞬間に初めてCanvasを準備して描画する
+        const dpr = window.devicePixelRatio || 1;
+        const w = window.innerWidth, h = window.innerHeight;
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, w, h);
         ctx.fillStyle = '#181818';
-        for (let i = 0; i < strokeNodes.length; i++) {
-          const node = strokeNodes[i];
-          if (node.alive) {
+        for (let i = 0; i < nodes.length; i++) {
+          if (nodes[i].alive) {
             ctx.beginPath();
-            ctx.arc(node.x, node.y, node.weight, 0, Math.PI * 2);
+            ctx.arc(nodes[i].x, nodes[i].y, nodes[i].weight, 0, Math.PI * 2);
             ctx.fill();
           }
         }
+        canvas.style.display = 'block';
+        requestAnimationFrame(() => {
+          canvas.classList.add('revealed');
+        });
       }
 
-      window.addEventListener('pointerdown', (e) => {
-        if (currentState === STATE.IDLE) {
-          startExperience(e.clientX, e.clientY);
-        } else if (currentState === STATE.ACTIVE) {
-          lastPoint = { x: e.clientX, y: e.clientY };
-          processTouch(e.clientX, e.clientY);
-        }
-      });
+      window.addEventListener('touchstart', (e) => {
+        const t = e.touches[0];
+        if (state === 'idle') onStart(t.clientX, t.clientY);
+        else { lastPt = { x: t.clientX, y: t.clientY }; onMove(t.clientX, t.clientY); }
+      }, { passive: false });
 
-      window.addEventListener('pointermove', (e) => {
-        if (currentState === STATE.ACTIVE && e.buttons > 0) {
-          processTouch(e.clientX, e.clientY);
-        }
-      });
+      window.addEventListener('touchmove', (e) => {
+        e.preventDefault();
+        const t = e.touches[0];
+        onMove(t.clientX, t.clientY);
+      }, { passive: false });
 
-      window.addEventListener('pointerup', () => { lastPoint = null; });
-      window.addEventListener('pointercancel', () => { lastPoint = null; });
+      window.addEventListener('touchend', () => { lastPt = null; });
+      window.addEventListener('mousedown', (e) => {
+        if (state === 'idle') onStart(e.clientX, e.clientY);
+        else { lastPt = { x: e.clientX, y: e.clientY }; onMove(e.clientX, e.clientY); }
+      });
+      window.addEventListener('mousemove', (e) => { if (e.buttons > 0) onMove(e.clientX, e.clientY); });
+      window.addEventListener('mouseup', () => { lastPt = null; });
     })();
   </script>
 </body>
 </html>
-
