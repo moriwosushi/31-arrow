@@ -97,7 +97,7 @@
           if (active && state === 'active') {
             const targetFreq = 261.63 + progressRatio * 130;
             droneOsc.frequency.setTargetAtTime(targetFreq, t, 0.04);
-            droneGain.gain.setTargetAtTime(0.24, t, 0.025);
+            droneGain.gain.setTargetAtTime(0.22, t, 0.025);
           } else {
             droneGain.gain.setTargetAtTime(0.0001, t, 0.03);
           }
@@ -107,16 +107,26 @@
       function playCompleteChord() {
         setLineContact(false, 1);
         if (navigator.vibrate) {
-          try { navigator.vibrate(new Array(120, 80, 120, 80, 320)); } catch (e) {}
+          try { navigator.vibrate([120, 80, 120, 80, 320]); } catch (e) {}
         }
         if (!audioCtx) return;
         try {
           const t = audioCtx.currentTime;
-          new Array({ off: 0.0, dur: 0.45, freq: 392.00 }, { off: 0.16, dur: 0.45, freq: 493.88 }, { off: 0.32, dur: 1.15, freq: 587.33 }).forEach((n) => {
+          [
+            { off: 0.0, dur: 0.45, freq: 392.00 },
+            { off: 0.16, dur: 0.45, freq: 493.88 },
+            { off: 0.32, dur: 1.15, freq: 587.33 }
+          ].forEach((n) => {
             const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-            o.type = 'sine'; o.frequency.setValueAtTime(n.freq, t + n.off);
-            g.gain.setValueAtTime(0.0001, t + n.off); g.gain.linearRampToValueAtTime(0.25, t + n.off + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + n.off + n.dur);
-            o.connect(g); g.connect(audioCtx.destination); o.start(t + n.off); o.stop(t + n.off + n.dur + 0.03);
+            o.type = 'sine';
+            o.frequency.setValueAtTime(n.freq, t + n.off);
+            g.gain.setValueAtTime(0.0001, t + n.off);
+            g.gain.linearRampToValueAtTime(0.22, t + n.off + 0.02);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + n.off + n.dur);
+            o.connect(g);
+            g.connect(audioCtx.destination);
+            o.start(t + n.off);
+            o.stop(t + n.off + n.dur + 0.03);
           });
         } catch (e) {}
       }
@@ -201,7 +211,6 @@
         tCtx.lineJoin = 'round';
 
         const giantSize = Math.min(w * 0.84, h * 0.72);
-        /* Base radius for sensor hit detection (matched to glyph stroke width) */
         strokeRadius = Math.max(4, (giantSize * 0.024) * 0.5);
 
         drawGiantGlyph(tCtx, w * 0.5, h * 0.5, giantSize);
